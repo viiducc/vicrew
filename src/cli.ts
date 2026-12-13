@@ -6,6 +6,7 @@ import { createInterface } from "node:readline/promises";
 import { ZaloNotifier } from "./adapters/notify/zalo";
 import { renderCiWorkflow } from "./adapters/scan/ci";
 import { formatScan, runScan } from "./adapters/scan/run";
+import { formatSuggestions, suggestCi } from "./adapters/scan/suggest";
 import { chooseVisual } from "./adapters/visual/choose";
 import { installOffice } from "./adapters/visual/office";
 import { runDoctor, runReport } from "./core/commands";
@@ -151,6 +152,14 @@ export async function main(argv: string[]): Promise<number> {
       console.error(
         `Security scanning is off for profile "${name}". Run \`vicrew setup --profile ${name}\` to choose tools, or set "security" in ${configPath}.`,
       );
+      return 0;
+    }
+    if (flag("ci-suggest")) {
+      if (sec.mode !== "ci" && sec.mode !== "both") {
+        console.error(`Profile security mode is "${sec.mode}"; set it to ci or both to get CI suggestions.`);
+        return 0;
+      }
+      console.log(formatSuggestions(await suggestCi({ runner: bunRunner, repos: profile.vcs.repos }), name));
       return 0;
     }
     if (flag("ci-init")) {

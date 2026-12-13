@@ -65,6 +65,7 @@ bun run src/cli.ts setup
 "security": { "mode": "both", "tools": ["gitleaks", "trivy", "semgrep"], "failOn": "high" }
 ```
 
+- **Proposing it for your project's CI:** `vicrew scan --ci-suggest` checks every code repo in the profile (read-only) and lists those without the security workflow, with the exact next step. The crew then proposes adding it as an MR; it never pushes it without your OK.
 - `failOn` (`critical|high|medium|low`) is the severity that blocks the MR.
 - A tool that is **not installed or crashed makes the scan "incomplete", never a pass**; `vicrew scan` then exits 1 and prints the install command.
 - Secret values are never copied into reports, logs or Zalo messages (gitleaks runs with `--redact`).
