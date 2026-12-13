@@ -21,3 +21,10 @@ test("uses profile tz, not machine tz", () => {
   expect(localDate(Date.UTC(2026, 11, 11, 23, 30), VN)).toBe("2026-12-12");
   expect(localMinutes(Date.UTC(2026, 11, 12, 0, 30), VN)).toBe(7 * 60 + 30);
 });
+
+import { startOfLocalDay } from "../../src/core/schedule";
+
+test("startOfLocalDay returns local midnight in the profile tz", () => {
+  expect(startOfLocalDay(Date.UTC(2026, 11, 12, 3, 0), VN)).toBe(Date.UTC(2026, 11, 11, 17, 0));
+  expect(startOfLocalDay(Date.UTC(2026, 11, 11, 23, 30), VN)).toBe(Date.UTC(2026, 11, 11, 17, 0));
+});

@@ -1,0 +1,83 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import type { Notifier } from "../adapters/notify/types";
+import type { Runner } from "../util/exec";
+import { loadProfile, loadSecrets } from "./config";
+import { type GenerateDeps, generateReport } from "./generate";
+import { Store } from "./state";
+
+export async function runReport(
+  deps: GenerateDeps & { notifier: Notifier },
+  o: { dryRun: boolean; print: (s: string) => void; now?: number },
+): Promise<{ sent: boolean; error?: string }> {
+  const text = await generateReport(deps, o.now ?? Date.now());
+  o.print(text);
+  if (o.dryRun) return { sent: false };
+  const r = await deps.notifier.send(text);
+  return r.ok ? { sent: true } : { sent: false, ...(r.error ? { error: r.error } : {}) };
+}
+
+export type DoctorDeps = {
+  configPath: string;
+  secretsPath: string;
+  dir: string;
+  runner: Runner;
+  fetch: typeof fetch;
+};
+
+const REQUIRED_SECRETS = ["ZALO_BOT_TOKEN", "ZALO_CHAT_ID"];
+
+export async function runDoctor(d: DoctorDeps): Promise<{ ok: boolean; lines: string[] }> {
+  const lines: string[] = [];
+  let ok = true;
+  const pass = (m: string) => lines.push(`✓ ${m}`);
+  const fail = (m: string) => {
+    ok = false;
+    lines.push(`✗ ${m}`);
+  };
+
+  if (!existsSync(d.configPath)) fail(`config not found at ${d.configPath} — run \`vicrew setup\``);
+  else {
+    try {
+      loadProfile(d.configPath);
+      pass("config valid");
+    } catch (e) {
+      fail(`config invalid — ${e instanceof Error ? e.message.split("\n").join(" | ") : String(e)}`);
+    }
+  }
+
+  if (!existsSync(d.secretsPath)) {
+    fail(`secrets file not found at ${d.secretsPath} — run \`vicrew setup\``);
+  } else {
+    const secrets = loadSecrets(d.secretsPath);
+    for (const k of REQUIRED_SECRETS) {
+      if (secrets[k]) pass(`secret ${k} present`);
+      else fail(`secret ${k} missing in ${d.secretsPath} — run \`vicrew setup\``);
+    }
+  }
+
+  const gh = await d.runner(["gh", "auth", "status"]);
+  if (gh.code === 0) pass("gh authenticated");
+  else fail("gh not authenticated — run `gh auth login`");
+
+  try {
+    await d.fetch("https://bot-api.zaloplatforms.com/", { signal: AbortSignal.timeout(8000) });
+    pass("Zalo API reachable");
+  } catch {
+    fail("Zalo API not reachable — check your network");
+  }
+
+  if (!existsSync(d.dir)) {
+    fail(`profile directory missing (${d.dir}) — run \`vicrew setup\``);
+  } else {
+    try {
+      const s = new Store(join(d.dir, "state.db"));
+      s.setKv("doctor", "1");
+      s.close();
+      pass("state store writable");
+    } catch (e) {
+      fail(`state store not writable in ${d.dir}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return { ok, lines };
+}

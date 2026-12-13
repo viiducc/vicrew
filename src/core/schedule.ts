@@ -29,3 +29,16 @@ export function shouldSendDailyReport(
   if (localMinutes(nowMs, o.tz) < h * 60 + m) return false;
   return o.lastSentDate !== localDate(nowMs, o.tz);
 }
+
+export function startOfLocalDay(nowMs: number, tz: string): number {
+  const guess = Date.parse(`${localDate(nowMs, tz)}T00:00:00Z`);
+  const p = parts(guess, tz);
+  const localAsUtc = Date.UTC(
+    Number(p.year),
+    Number(p.month) - 1,
+    Number(p.day),
+    Number(p.hour),
+    Number(p.minute),
+  );
+  return guess - (localAsUtc - guess);
+}

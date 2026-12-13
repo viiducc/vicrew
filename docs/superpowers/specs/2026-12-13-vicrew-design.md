@@ -57,6 +57,15 @@ chat, and on approval writes the rule into the profile itself** (local file, ver
 rules can only be loosened by the owner, never by the crew. Branch protection on the host is
 recommended as a second layer but is not required for v1.
 
+## Idle and wake-up (owner request, 2026-12-13)
+When no work remains the crew **rests**: no model calls, only a cheap event watcher (`adapters/events`,
+plain `gh api` polling every 60-90s using ETag/`since` cursors persisted in the store). A change wakes
+the matching role and queues work: new or relabelled ticket matching the selection rules, new comment on
+a ticket or MR the crew owns, a review verdict or CI status change on the crew's MR, an MR closed or
+merged. Events are de-duplicated by cursor, and an event the crew itself caused is ignored. The daily
+report time and idle-work fallback also wake it. Webhooks (via a tunnel) are a later optimization behind
+the same `EventSource` interface. Herdr shows `idle` while resting and `working` when woken. Built in P2.
+
 ## Core vs profile
 Core (generic): scheduler, state machine, state store, adapter interfaces, agent runner, command
 guard, knowledge engine, reporter, CLI. Profile (per project): `vicrew.config.json`, ticket
