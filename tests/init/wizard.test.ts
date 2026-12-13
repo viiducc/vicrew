@@ -24,6 +24,7 @@ function harness(o: { sendOk?: boolean; meOk?: boolean; answers: string[]; home?
     makeNotifier: () => ({
       send: async () => (o.sendOk === false ? { ok: false, error: "nope" } : { ok: true }),
     }),
+    now: () => Date.UTC(2026, 11, 13, 1, 0, 0),
     installLaunchd: async () => {
       installed++;
     },
@@ -162,4 +163,128 @@ test("security: invalid tool names are re-asked", async () => {
   const h = harness({ answers: [...ANSWERS, "local", "nmap", "trivy", ""] });
   await runWizard(h.io, h.deps);
   expect(loadProfile(join(h.home, "demo", "vicrew.config.json")).security.tools).toEqual(["trivy"]);
+});
+
+// scope answers come after the security answer ("off"): reviewer?, ...
+const cfgOf = (h: ReturnType<typeof harness>) => loadProfile(join(h.home, "demo", "vicrew.config.json"));
+
+test("scope: nothing automatic is switched on unless chosen: reviewer and work stay off and no summary is demanded", async () => {
+  const h = harness({ answers: [...ANSWERS, "off"] });
+  expect((await runWizard(h.io, h.deps)).ok).toBe(true);
+  const c = cfgOf(h);
+  expect(c.reviewer.enabled).toBe(false);
+  expect(c.work.enabled).toBe(false);
+});
+
+test("scope: the reviewer is limited to the named repos, the crew's own MRs, and MRs opened from now on", async () => {
+  const h = harness({
+    answers: [...ANSWERS, "off", "yes", "o/app", "crew", "yes", "medium", "yes", "no", "no", "yes"],
+  });
+  expect((await runWizard(h.io, h.deps)).ok).toBe(true);
+  const c = cfgOf(h);
+  expect(c.reviewer).toMatchObject({
+    enabled: true,
+    repos: ["o/app"],
+    only: "crew",
+    blockOn: "medium",
+    approve: true,
+    autoMerge: "off",
+    autoMergeRepos: [],
+  });
+  expect(c.reviewer.since).toBe("2026-12-13T01:00:00.000Z");
+  const all = h.said.join("\n");
+  expect(all).toContain("o/app");
+  expect(all).toMatch(/will NOT merge|never merge/i);
+});
+
+test("scope: 'all' is allowed only when typed, expands to the repos and is called out loudly; backlog can be included", async () => {
+  const h = harness({
+    answers: [...ANSWERS, "off", "yes", "all", "all", "no", "high", "no", "no", "no", "yes"],
+  });
+  await runWizard(h.io, h.deps);
+  const c = cfgOf(h);
+  expect(c.reviewer.repos).toEqual(["o/app", "o/api"]);
+  expect(c.reviewer.only).toBe("all");
+  expect(c.reviewer.since).toBeUndefined();
+  expect(c.reviewer.approve).toBe(false);
+  expect(h.said.join("\n")).toMatch(/ALL 2 repos/);
+});
+
+test("scope: auto-merge needs its own repo list (inside the review repos) and the word 'merge'", async () => {
+  const ok = harness({
+    answers: [
+      ...ANSWERS,
+      "off",
+      "yes",
+      "all",
+      "crew",
+      "yes",
+      "medium",
+      "yes",
+      "yes",
+      "o/api",
+      "merge",
+      "no",
+      "yes",
+    ],
+  });
+  await runWizard(ok.io, ok.deps);
+  expect(cfgOf(ok).reviewer).toMatchObject({ autoMerge: "squash", autoMergeRepos: ["o/api"] });
+  const noWord = harness({
+    answers: [
+      ...ANSWERS,
+      "off",
+      "yes",
+      "all",
+      "crew",
+      "yes",
+      "medium",
+      "yes",
+      "yes",
+      "o/api",
+      "ok",
+      "no",
+      "yes",
+    ],
+  });
+  await runWizard(noWord.io, noWord.deps);
+  expect(cfgOf(noWord).reviewer).toMatchObject({ autoMerge: "off", autoMergeRepos: [] });
+});
+
+test("scope: an unknown repo is re-asked, never accepted", async () => {
+  const h = harness({
+    answers: [...ANSWERS, "off", "yes", "o/zzz", "o/app", "crew", "yes", "medium", "yes", "no", "no", "yes"],
+  });
+  await runWizard(h.io, h.deps);
+  expect(cfgOf(h).reviewer.repos).toEqual(["o/app"]);
+});
+
+test("scope: work loop needs repos, a ticket label (or an explicit 'any'), local paths, checks and a daily limit", async () => {
+  const h = harness({
+    answers: [...ANSWERS, "off", "no", "yes", "o/app", "", "/code/app", "bun test", "2", "yes"],
+  });
+  await runWizard(h.io, h.deps);
+  const c = cfgOf(h);
+  expect(c.work).toMatchObject({
+    enabled: true,
+    repos: ["o/app"],
+    onlyLabel: "crew-ok",
+    repoPaths: { "o/app": "/code/app" },
+    checks: ["bun test"],
+    maxJobsPerDay: 2,
+  });
+  const any = harness({
+    answers: [...ANSWERS, "off", "no", "yes", "o/app", "any", "/code/app", "", "3", "yes"],
+  });
+  await runWizard(any.io, any.deps);
+  expect(cfgOf(any).work.onlyLabel).toBeUndefined();
+  expect(any.said.join("\n")).toMatch(/every open ticket/i);
+});
+
+test("scope: declining the final summary leaves all automation off", async () => {
+  const h = harness({
+    answers: [...ANSWERS, "off", "yes", "o/app", "crew", "yes", "medium", "yes", "no", "no", "no"],
+  });
+  expect((await runWizard(h.io, h.deps)).ok).toBe(true);
+  expect(cfgOf(h).reviewer.enabled).toBe(false);
 });

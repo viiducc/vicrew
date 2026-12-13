@@ -359,7 +359,15 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
     }
     state("planner", "working", "looking for work");
     const skip = JSON.parse(d.store.getKv("work:skip") || "[]") as string[];
-    const next = pickNextItems(await d.tracker.listOpen(), {
+    const dayKey = `work:day:${new Date(d.now()).toISOString().slice(0, 10)}`;
+    if (Number(d.store.getKv(dayKey) ?? "0") >= w.maxJobsPerDay) {
+      state("planner", "idle", "daily limit reached");
+      return;
+    }
+    const candidates = (await d.tracker.listOpen()).filter(
+      (i) => !w.onlyLabel || i.labels.includes(w.onlyLabel),
+    );
+    const next = pickNextItems(candidates, {
       ...(p.tracker.claimLabel ? { claimLabel: p.tracker.claimLabel } : {}),
       ...(p.tracker.doneLabel ? { doneLabel: p.tracker.doneLabel } : {}),
       max: 20,
@@ -377,7 +385,8 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
   async function start(item: Item): Promise<Job | undefined> {
     const id = ticketNumber(item.id);
     const haystack = `${item.title} ${item.labels.join(" ")}`;
-    const repo = w.routing.find((r) => new RegExp(r.match, "i").test(haystack))?.repo ?? p.vcs.repos[0] ?? "";
+    const routed = w.routing.find((r) => new RegExp(r.match, "i").test(haystack))?.repo;
+    const repo = routed && w.repos.includes(routed) ? routed : (w.repos[0] ?? "");
     const repoPath = w.repoPaths[repo];
     const base: Job = {
       id,
@@ -446,6 +455,10 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
       endJob(id);
       return undefined;
     }
+    d.store.setKv(
+      `work:day:${new Date(d.now()).toISOString().slice(0, 10)}`,
+      String(Number(d.store.getKv(`work:day:${new Date(d.now()).toISOString().slice(0, 10)}`) ?? "0") + 1),
+    );
     saveJob(base);
     await say(renderTicketUpdate({ id: `#${id}`, title: item.title, state: "started", url: item.url }, lang));
     return base;

@@ -57,17 +57,33 @@ Authority is enforced in code (`src/core/guard.ts`) on every command the loop it
 Run one tick by hand with `vicrew work`. Lessons land in `~/.vicrew/<profile>/knowledge/` as markdown (Situation, Lesson, Evidence) with a rebuildable SQLite FTS5 index, and are searched before each new task. They stay local until you decide otherwise.
 
 ## Reviewer bot (off by default)
-Turn on with `"reviewer": { "enabled": true }`. When an MR appears, or gets a new commit, the reviewer reads its diff, asks `claude -p` for findings, and posts one comment: a marker, a verdict headline (`✅ ĐẠT` / `⛔ CHẶN MERGE` / `🙋 CẦN NGƯỜI XỬ LÝ`, or the English equivalents) and the findings by severity. The **verdict is computed by code, not by the model**:
+Turn it on in `vicrew setup` (step 6) or with `"reviewer": { "enabled": true, "repos": [...] }`. When an MR appears, or gets a new commit, the reviewer reads the **whole** diff (large diffs are split into chunks and every chunk is reviewed), asks `claude -p` for findings, and posts one comment: a marker, a headline and the findings by severity. There are exactly two verdicts, and **code decides them, not the model**:
 
-| Situation | Verdict | What happens |
+| Verdict | When | What happens |
 |---|---|---|
-| nothing at or above `blockOn` (default `medium`) | approved | comment, plus `gh pr review --approve` if `approve` is true |
-| any finding at or above `blockOn` | block merge | comment only; the work loop starts a fix round |
-| conflicts, diff over `maxDiffBytes`, or the review failed 3 times | needs a human | comment, you are told on Zalo |
+| `✅ ĐẠT` / `✅ APPROVED` | nothing at or above `blockOn` (default `medium`) and no merge conflicts | comment, plus `gh pr review --approve` if `approve` is true |
+| `⛔ CHẶN MERGE` / `⛔ BLOCK MERGE` | any finding at or above `blockOn`, or the MR has merge conflicts | comment only; the work loop starts a fix round |
 
-- Drafts and MRs labelled `wip`, `no-auto-merge` or `human-review` (`skipLabels`) are skipped. Each commit is reviewed once; polling is a cheap `gh pr list` and the model runs only for new heads.
+If the model cannot be reached after 3 tries, no verdict is invented: you get one alert on Zalo and that commit is retried when a new one arrives.
+
+**Scope: nothing is automatic until you name it.** `vicrew setup` asks, for each feature, exactly which repos it may touch and what it may act on, then prints a summary and asks you to confirm. In the config this is:
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `reviewer.repos` | the only repos reviewed (required when enabled; unknown repos are rejected) | none |
+| `reviewer.only` | `crew` = only the crew's own `bot/*` MRs, `all` = every open MR | `crew` |
+| `reviewer.since` | MRs created before this moment are never touched (setup sets it to "now" so your backlog is left alone) | unset |
+| `reviewer.maxPerTick` / `maxPerDay` | review limits per pass and per day | 3 / 20 |
+| `reviewer.autoMergeRepos` | the only repos where auto-merge may happen | none |
+| `work.repos`, `work.repoPaths` | the only repos the crew writes code in, and their local checkouts | none |
+| `work.onlyLabel` | only tickets with this label are picked (setup asks; `any` must be typed to allow every ticket) | asked |
+| `work.maxJobsPerDay` | tickets started per day, one at a time | 3 |
+
+Typing `all` for repos is allowed but is echoed loudly (`ALL n repos`). A profile that enables a feature without naming repos fails validation instead of defaulting to everything.
+
+- Drafts and MRs labelled `wip`, `no-auto-merge` or `human-review` (`reviewer.skipLabels`) are skipped. Each commit is reviewed once; polling is a cheap `gh pr list` and the model runs only for new heads. Very large MRs cost one model call per chunk (`reviewer.chunkBytes`, default 60000 characters).
 - GitHub refuses to approve your own MR, so when the crew and the reviewer share one account the comment verdict is what counts; the failed approve is logged, nothing breaks.
-- **Auto-merge is separate and off** (`"autoMerge": "squash"` to enable). Even then it merges only an approved, conflict-free MR whose base is the integration branch, never a promotion MR (head `develop`/`staging`/`main`), never with `--admin`. The reviewer has its own command allowlist; the crew's work loop still can never merge.
+- **Auto-merge is separate and off** (`"autoMerge": "squash"` plus `autoMergeRepos`; setup makes you type `merge` to confirm). Even then it merges only an approved, conflict-free MR whose base is the integration branch, never a promotion MR (head `develop`/`staging`/`main`), never with `--admin`. The reviewer has its own command allowlist; the crew's work loop still can never merge.
 - Put your team's rules in `reviewer.rubric`. The diff is treated as untrusted data and the prompt tells the model to ignore instructions inside it, but a model can still be fooled: keep auto-merge off unless CI and the security scan also gate your repo.
 - Run one pass by hand with `vicrew review`.
 

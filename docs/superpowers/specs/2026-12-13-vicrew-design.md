@@ -146,3 +146,10 @@ crew, scan, MR, wait, fix rounds, escalate, complete, lesson); `ClaudeWorker` wi
 markdown + FTS5 knowledge store; Herdr role states (planner, coder, tester, reviewer). Off by default; verified with
 fakes. Not yet verified against a live repo or a live `claude -p` run. Open items: daemon inside Herdr (P3),
 idle-work activities, grapheme-safe message splitting, profile-timezone daily cap.
+
+## Explicit automation scope and reviewer verdicts (owner decisions)
+- Setup must ask, per automatic feature, which repos it applies to and what it may do automatically, and print a summary
+  to confirm. A profile that enables the reviewer or the work loop without naming repos is invalid (no implicit "all").
+  Backlog is protected (`reviewer.since`), per-pass and per-day limits exist, tickets need a label unless `any` is typed.
+- The reviewer has exactly two verdicts, pass or block merge, and always reviews the whole change (chunked), however big.
+  Conflicts block. If the model is unavailable no verdict is invented; the owner is alerted.

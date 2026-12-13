@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import type { Notifier } from "../../src/adapters/notify/types";
 import { classifyReview } from "../../src/adapters/review/classify";
-import { decideVerdict, parseFindings, renderReviewComment } from "../../src/adapters/review/findings";
+import {
+  decideVerdict,
+  parseFindings,
+  renderReviewComment,
+  splitDiff,
+} from "../../src/adapters/review/findings";
 import { checkReviewerCommand, type ReviewerPort, runReviewTick } from "../../src/adapters/review/reviewer";
 import { ProfileSchema } from "../../src/core/config";
 import { Store } from "../../src/core/state";
@@ -10,20 +15,29 @@ import type { Runner } from "../../src/util/exec";
 const f = (severity: string) =>
   ({ severity, file: "a.ts", line: 3, message: `${severity} problem` }) as never;
 
-test("decideVerdict: approve only when nothing reaches the block threshold", () => {
+test("decideVerdict: only approve or block. Approve when nothing reaches the threshold; conflicts block", () => {
   const d = (findings: unknown[], o: Record<string, unknown> = {}) =>
-    decideVerdict(
-      findings as never,
-      { blockOn: "medium", mergeable: "MERGEABLE", truncated: false, ...o } as never,
-    );
+    decideVerdict(findings as never, { blockOn: "medium", mergeable: "MERGEABLE", ...o } as never);
   expect(d([]).verdict).toBe("pass");
   expect(d([f("low"), f("info")]).verdict).toBe("pass");
   expect(d([f("low"), f("medium")]).verdict).toBe("blocked");
   expect(d([f("critical")]).verdict).toBe("blocked");
   expect(d([f("medium")], { blockOn: "high" }).verdict).toBe("pass");
-  expect(d([], { mergeable: "CONFLICTING" }).verdict).toBe("needs-human");
-  expect(d([], { truncated: true }).verdict).toBe("needs-human");
-  expect(d([f("high")], { truncated: true }).verdict).toBe("blocked");
+  const c = d([], { mergeable: "CONFLICTING" });
+  expect(c.verdict).toBe("blocked");
+  expect(c.reason).toContain("conflict");
+});
+
+test("splitDiff: any size is reviewed: chunks stay within the limit and lose nothing", () => {
+  const file = (n: number, lines: number) =>
+    `diff --git a/f${n} b/f${n}\n${Array.from({ length: lines }, (_, i) => `+line ${i}`).join("\n")}\n`;
+  const diff = [file(1, 50), file(2, 50), file(3, 2000)].join("");
+  const chunks = splitDiff(diff, 3000);
+  expect(chunks.length).toBeGreaterThan(2);
+  for (const c of chunks) expect(c.length).toBeLessThanOrEqual(3000);
+  expect(chunks.join("")).toBe(diff);
+  expect(splitDiff("tiny", 3000)).toEqual(["tiny"]);
+  expect(splitDiff("", 3000)).toEqual([]);
 });
 
 test("parseFindings reads JSON from plain, fenced or chatty model output and normalizes severities", () => {
@@ -46,7 +60,7 @@ test("parseFindings reads JSON from plain, fenced or chatty model output and nor
 
 test("the comment's headline round-trips through classifyReview in both languages", () => {
   for (const lang of ["vi", "en"] as const)
-    for (const verdict of ["pass", "blocked", "needs-human"] as const) {
+    for (const verdict of ["pass", "blocked"] as const) {
       const body = renderReviewComment({
         verdict,
         summary: "s",
@@ -67,7 +81,13 @@ const cfg = (reviewer: Record<string, unknown> = {}) =>
     tracker: { type: "github", repo: "o/t" },
     vcs: { type: "github", repos: ["o/web"], integrationBranch: "develop" },
     language: "en",
-    reviewer: { enabled: true, ...reviewer },
+    reviewer: {
+      enabled: true,
+      repos: ["o/web"],
+      only: "all",
+      autoMergeRepos: reviewer.autoMerge === "squash" ? ["o/web"] : [],
+      ...reviewer,
+    },
   });
 
 type Pr = Record<string, unknown>;
@@ -197,22 +217,29 @@ test("approving your own MR fails on GitHub: the comment still stands and nothin
   expect(has(r.cmds, "comment")).toBe(true);
 });
 
-test("a failing model is retried on later ticks, then the MR is handed to a human after 3 failures", async () => {
+test("a failing model is retried on later ticks; after 3 failures no verdict is invented: the owner is alerted once", async () => {
   const r = rig({ prs: [pr(7)], reviewFails: true });
   await runReviewTick(r.deps);
   await runReviewTick(r.deps);
-  expect(has(r.cmds, "comment")).toBe(false);
+  expect(r.sent).toEqual([]);
   await runReviewTick(r.deps);
-  expect(has(r.cmds, "comment", "7")).toBe(true);
-  expect(r.calls()).toBe(3);
+  expect(has(r.cmds, "comment")).toBe(false); // never a made-up verdict
+  expect(has(r.cmds, "--approve")).toBe(false);
+  expect(r.sent).toHaveLength(1);
+  await runReviewTick(r.deps);
+  expect(r.calls()).toBe(3); // given up on this commit until a new one arrives
+  expect(r.sent).toHaveLength(1);
 });
 
-test("an oversized diff is not sent to the model: needs a human", async () => {
-  const r = rig({ prs: [pr(7)], diff: "x".repeat(300_000), reviewer: { maxDiffBytes: 1000 } });
+test("a huge diff is still fully reviewed, chunk by chunk, with one combined verdict", async () => {
+  const big = Array.from({ length: 6 }, (_, n) => `diff --git a/f${n} b/f${n}\n${"+x\n".repeat(400)}`).join(
+    "",
+  );
+  const r = rig({ prs: [pr(7)], diff: big, reviewer: { chunkBytes: 2000 }, findings: [f("medium")] });
   await runReviewTick(r.deps);
-  expect(r.calls()).toBe(0);
-  expect(has(r.cmds, "comment")).toBe(true);
-  expect(has(r.cmds, "--approve")).toBe(false);
+  expect(r.calls()).toBeGreaterThan(1);
+  expect(has(r.cmds, "comment", "7")).toBe(true);
+  expect(has(r.cmds, "--approve")).toBe(false); // a medium finding in any chunk blocks the whole MR
 });
 
 test("reviewer guard: only reading, comments and reviews; merge only when auto-merge is on, squash, no --admin", () => {
@@ -228,4 +255,65 @@ test("reviewer guard: only reading, comments and reviews; merge only when auto-m
   expect(g(["gh", "pr", "close", "1"], true)).toBe(false);
   expect(g(["git", "push", "origin", "develop"], true)).toBe(false);
   expect(g(["gh", "api", "-X", "DELETE", "repos/o/r"], true)).toBe(false);
+});
+
+test("scope: only the listed repos are reviewed, never every repo in the profile", async () => {
+  const r = rig({ prs: [pr(1)] });
+  r.deps.profile = ProfileSchema.parse({
+    ...r.deps.profile,
+    vcs: { ...r.deps.profile.vcs, repos: ["o/web", "o/other"] },
+    reviewer: { ...r.deps.profile.reviewer, repos: ["o/web"] },
+  });
+  await runReviewTick(r.deps);
+  const listed = r.cmds.filter((c) => c[2] === "list").map((c) => c[c.indexOf("--repo") + 1]);
+  expect(listed).toEqual(["o/web"]);
+});
+
+test("scope: by default only the crew's own MRs (bot/* branches) are reviewed", async () => {
+  const r = rig({
+    prs: [pr(1, { headRefName: "feature/human" }), pr(2, { headRefName: "bot/2-x" })],
+    reviewer: { only: "crew" },
+  });
+  await runReviewTick(r.deps);
+  expect(r.calls()).toBe(1);
+  expect(has(r.cmds, "comment", "2")).toBe(true);
+  expect(has(r.cmds, "comment", "1")).toBe(false);
+});
+
+test("scope: MRs created before the 'since' moment (the existing backlog) are never touched", async () => {
+  const r = rig({
+    prs: [pr(1, { createdAt: "2026-01-01T00:00:00Z" }), pr(2, { createdAt: "2026-07-01T00:00:00Z" })],
+    reviewer: { since: "2026-06-01T00:00:00Z" },
+  });
+  await runReviewTick(r.deps);
+  expect(r.calls()).toBe(1);
+  expect(has(r.cmds, "comment", "2")).toBe(true);
+});
+
+test("limits: at most maxPerTick reviews per pass and maxPerDay per day", async () => {
+  const prs = [1, 2, 3, 4, 5].map((n) => pr(n));
+  const a = rig({ prs, reviewer: { maxPerTick: 2, maxPerDay: 3 } });
+  await runReviewTick(a.deps);
+  expect(a.calls()).toBe(2);
+  await runReviewTick(a.deps);
+  expect(a.calls()).toBe(3); // the daily cap stops the rest
+  await runReviewTick(a.deps);
+  expect(a.calls()).toBe(3);
+});
+
+test("auto-merge only happens in repos listed in autoMergeRepos", async () => {
+  const r = rig({ prs: [pr(7)] });
+  r.deps.profile = ProfileSchema.parse({
+    ...r.deps.profile,
+    vcs: { ...r.deps.profile.vcs, repos: ["o/web", "o/other"] },
+    reviewer: {
+      ...r.deps.profile.reviewer,
+      repos: ["o/web", "o/other"],
+      autoMerge: "squash",
+      autoMergeRepos: ["o/other"],
+    },
+  });
+  await runReviewTick(r.deps);
+  const merged = r.cmds.filter((c) => c[2] === "merge").map((c) => c[c.indexOf("--repo") + 1]);
+  expect(merged).not.toContain("o/web");
 });

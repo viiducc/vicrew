@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Notifier } from "../adapters/notify/types";
 import { type Severity, TOOLS, type Tool } from "../adapters/scan/parse";
 import { INSTALL_HINT } from "../adapters/scan/run";
-import { isValidTime, isValidTimezone } from "../core/config";
+import { isValidTime, isValidTimezone, ProfileSchema } from "../core/config";
 import { isValidProfileName, profileDir } from "../core/paths";
 
 export type WizardIO = { ask(q: string): Promise<string>; say(s: string): void };
@@ -15,9 +15,19 @@ export type WizardDeps = {
   };
   makeNotifier(token: string, chatId: string): Notifier;
   installLaunchd(profile: string): Promise<void>;
+  now?: () => number;
 };
 
+const integrationBranchLabel = (b: string) => b;
 const yes = (s: string) => /^(y|yes|c|có)$/i.test(s.trim());
+const yesDefault = (s: string) => s.trim() === "" || yes(s);
+
+const SCOPE_GUIDE = `Step 6 — what may run automatically (nothing is on unless you say so)
+  Automation can touch real repos, MRs and tickets, so you choose its reach explicitly:
+    - the AUTOMATIC REVIEWER comments a verdict on MRs (pass or block merge) and can approve passing ones
+    - the WORK LOOP picks tickets, writes code on bot/* branches and opens MRs
+    - AUTO-MERGE (separate, optional) squash-merges MRs the reviewer approved
+  For each one you will name the repos, and what it may act on. The crew never merges its own MRs.`;
 const MAX_TRIES = 3;
 
 const ZALO_STEPS = `Step 2 — create your Zalo bot (about 2 minutes)
@@ -193,6 +203,167 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
     failOn = (sev ?? "high") as Severity;
   }
 
+  const codeRepos = repos;
+  const askRepos = async (q: string, from: string[]): Promise<string[] | undefined> => {
+    const answer = await askValid(
+      q,
+      undefined,
+      (v) =>
+        v.trim().toLowerCase() === "all" ||
+        (v
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean).length > 0 &&
+          v
+            .split(",")
+            .map((x) => x.trim())
+            .filter(Boolean)
+            .every((x) => from.includes(x))),
+      `Choose from: ${from.join(", ")} (or type all).`,
+    );
+    if (!answer) return undefined;
+    if (answer.trim().toLowerCase() === "all") {
+      io.say(`  Heads up: this applies to ALL ${from.length} repos: ${from.join(", ")}`);
+      return [...from];
+    }
+    return answer
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+  };
+
+  io.say(SCOPE_GUIDE);
+  let reviewer: Record<string, unknown> | undefined;
+  let work: Record<string, unknown> | undefined;
+  const summary: string[] = [];
+
+  if (yes(await io.ask("Enable the automatic MR reviewer? [y/N]: "))) {
+    const rRepos = await askRepos(
+      `Review MRs in which repos? (${codeRepos.join(", ")}; comma separated, or type all): `,
+      codeRepos,
+    );
+    const only = rRepos
+      ? await askValid(
+          "Which MRs? crew = only the crew's own bot/* branches, all = every open MR [crew]: ",
+          "crew",
+          (v) => v === "crew" || v === "all",
+          "Type crew or all.",
+        )
+      : undefined;
+    const fresh = yesDefault(
+      await io.ask("Ignore MRs that already exist and review only MRs opened from now on? [Y/n]: "),
+    );
+    const blockOn = await askValid(
+      "Block merge at severity critical/high/medium/low [medium]: ",
+      "medium",
+      (v) => ["critical", "high", "medium", "low"].includes(v),
+      "Type critical, high, medium or low.",
+    );
+    const approve = yesDefault(await io.ask("Also approve MRs that pass? [Y/n]: "));
+    let autoMergeRepos: string[] = [];
+    if (rRepos && yes(await io.ask("Auto-merge (squash) MRs that pass? [y/N]: "))) {
+      const am = await askRepos(`Auto-merge in which repos? (${rRepos.join(", ")}, or type all): `, rRepos);
+      if (am && (await io.ask(`Type "merge" to confirm auto-merge in ${am.join(", ")}: `)).trim() === "merge")
+        autoMergeRepos = am;
+      else io.say("  Auto-merge NOT enabled.");
+    }
+    if (rRepos && only && blockOn) {
+      reviewer = {
+        enabled: true,
+        repos: rRepos,
+        only,
+        ...(fresh ? { since: new Date((deps.now ?? Date.now)()).toISOString() } : {}),
+        blockOn,
+        approve,
+        autoMerge: autoMergeRepos.length ? "squash" : "off",
+        autoMergeRepos,
+      };
+      summary.push(
+        `Reviewer: ${only === "crew" ? "the crew's own bot/* MRs" : "every open MR"} in ${rRepos.join(", ")}${fresh ? ", opened from now on only" : ", including MRs that already exist"}. Posts a verdict (pass, or block at ${blockOn}+)${approve ? " and approves passing MRs" : ""}.`,
+        autoMergeRepos.length
+          ? `Auto-merge: squash approved MRs into ${integrationBranchLabel(branch)} in ${autoMergeRepos.join(", ")} only.`
+          : "It will NOT merge anything.",
+      );
+    }
+  }
+
+  if (
+    yes(
+      await io.ask("Enable the autonomous work loop (it picks tickets, writes code and opens MRs)? [y/N]: "),
+    )
+  ) {
+    const wRepos = await askRepos(`Work in which repos? (${codeRepos.join(", ")}, or type all): `, codeRepos);
+    const label = wRepos
+      ? await askValid(
+          "Only pick tickets with this label [crew-ok] (type any to allow every open ticket): ",
+          "crew-ok",
+          (v) => v.length > 0,
+          "This is required.",
+        )
+      : undefined;
+    const paths: Record<string, string> = {};
+    for (const r of wRepos ?? []) {
+      const path = await askValid(
+        `Local checkout path for ${r}: `,
+        undefined,
+        (v) => v.length > 0,
+        "This is required.",
+      );
+      if (path) paths[r] = path;
+    }
+    const check = (
+      await io.ask("Command that must pass before an MR is opened, e.g. bun test (blank for none): ")
+    ).trim();
+    const maxJobs = await askValid(
+      "Max tickets started per day [3]: ",
+      "3",
+      (v) => /^[1-9]\d*$/.test(v),
+      "Type a positive number.",
+    );
+    if (wRepos && label && maxJobs && Object.keys(paths).length === wRepos.length) {
+      work = {
+        enabled: true,
+        repos: wRepos,
+        ...(label === "any" ? {} : { onlyLabel: label }),
+        repoPaths: paths,
+        checks: check ? [check] : [],
+        maxJobsPerDay: Number(maxJobs),
+      };
+      summary.push(
+        `Work loop: ${label === "any" ? "EVERY open ticket (P1 first)" : `tickets labelled "${label}"`}, in ${wRepos.join(", ")}, at most ${maxJobs} per day, one at a time. Opens MRs only; never merges.`,
+      );
+    }
+  }
+
+  if (summary.length) {
+    io.say(`\nThis is what will run automatically:\n${summary.map((l) => `  - ${l}`).join("\n")}`);
+    if (!yes(await io.ask("Apply this? [y/N]: "))) {
+      reviewer = undefined;
+      work = undefined;
+      io.say("Automation left off. You can turn it on later by running vicrew setup again.");
+    }
+  }
+
+  const config = {
+    name,
+    timezone: tz,
+    language,
+    report: { time },
+    notify: { type: "zalo", dailyCap: 20 },
+    tracker: { type: "github", repo: trackerRepo },
+    vcs: { type: "github", repos, integrationBranch: branch },
+    security: { mode, tools: secTools, failOn },
+    ...(reviewer ? { reviewer } : {}),
+    ...(work ? { work } : {}),
+  };
+  const check = ProfileSchema.safeParse(config);
+  if (!check.success) {
+    io.say(
+      `The answers do not form a valid profile (${check.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}). Nothing was written; run \`vicrew setup\` again.`,
+    );
+    return { ok: false };
+  }
+
   const test = await deps
     .makeNotifier(token, chatId)
     .send(`vicrew setup OK (profile ${name}). Daily report at ${time}.`);
@@ -205,16 +376,6 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
   mkdirSync(dir, { recursive: true });
   writeFileSync(secretsPath, `ZALO_BOT_TOKEN=${token}\nZALO_CHAT_ID=${chatId}\n`, { mode: 0o600 });
   chmodSync(secretsPath, 0o600);
-  const config = {
-    name,
-    timezone: tz,
-    language,
-    report: { time },
-    notify: { type: "zalo", dailyCap: 20 },
-    tracker: { type: "github", repo: trackerRepo },
-    vcs: { type: "github", repos, integrationBranch: branch },
-    security: { mode, tools: secTools, failOn },
-  };
   writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
   io.say(`Wrote ${configPath} and ${secretsPath} (mode 600).`);
 

@@ -38,7 +38,10 @@
     "review": {
       "marker": "<!-- review-bot -->"
     },
-    "extraDeny": []
+    "extraDeny": [],
+    "repos": ["acme/shop-web"],
+    "onlyLabel": "crew-ok",
+    "maxJobsPerDay": 3
   },
   "reviewer": {
     "enabled": false,
@@ -46,6 +49,11 @@
     "approve": true,
     "autoMerge": "off",
     "skipLabels": ["wip", "no-auto-merge", "human-review"],
-    "rubric": "Money amounts use integer minor units. New endpoints need tests."
+    "rubric": "Money amounts use integer minor units. New endpoints need tests.",
+    "repos": ["acme/shop-web"],
+    "only": "crew",
+    "maxPerTick": 3,
+    "maxPerDay": 20,
+    "autoMergeRepos": []
   }
 }

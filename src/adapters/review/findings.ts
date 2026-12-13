@@ -3,7 +3,7 @@ import type { ReviewVerdict } from "./classify";
 
 export type ReviewFinding = { severity: Severity; file?: string; line?: number; message: string };
 export type ReviewResult = { summary: string; findings: ReviewFinding[] };
-export type Decision = "pass" | "blocked" | "needs-human";
+export type Decision = "pass" | "blocked";
 
 const rank = (s: Severity) => SEVERITIES.indexOf(s);
 
@@ -38,20 +38,51 @@ export function parseFindings(raw: string): ReviewResult {
   return { summary: typeof j.summary === "string" ? j.summary.slice(0, 600) : "", findings };
 }
 
+/** The reviewer only ever approves or blocks. Merge conflicts block: the author must resolve them. */
 export function decideVerdict(
   findings: ReviewFinding[],
-  o: { blockOn: Severity; mergeable?: string; truncated: boolean },
+  o: { blockOn: Severity; mergeable?: string },
 ): { verdict: Decision; reason?: string } {
   if (findings.some((f) => rank(f.severity) >= rank(o.blockOn))) return { verdict: "blocked" };
-  if (o.truncated)
-    return { verdict: "needs-human", reason: "the change could not be fully reviewed automatically" };
-  if (o.mergeable === "CONFLICTING") return { verdict: "needs-human", reason: "the MR has merge conflicts" };
+  if (o.mergeable === "CONFLICTING")
+    return {
+      verdict: "blocked",
+      reason: "The MR has merge conflicts: resolve them, then it will be reviewed again.",
+    };
   return { verdict: "pass" };
 }
 
+/** Splits a unified diff into chunks of at most maxBytes characters, on file then line boundaries, losing nothing. */
+export function splitDiff(diff: string, maxBytes: number): string[] {
+  if (!diff) return [];
+  const chunks: string[] = [];
+  let cur = "";
+  const push = () => {
+    if (cur) chunks.push(cur);
+    cur = "";
+  };
+  for (const section of diff.split(/(?=^diff --git )/m)) {
+    if (section.length > maxBytes) {
+      push();
+      for (const line of section.split(/(?<=\n)/)) {
+        if (cur.length + line.length > maxBytes) push();
+        if (line.length > maxBytes) {
+          for (let i = 0; i < line.length; i += maxBytes) chunks.push(line.slice(i, i + maxBytes));
+        } else cur += line;
+      }
+      push();
+    } else {
+      if (cur.length + section.length > maxBytes) push();
+      cur += section;
+    }
+  }
+  push();
+  return chunks;
+}
+
 const HEADLINE: Record<"vi" | "en", Record<Decision, string>> = {
-  vi: { pass: "✅ ĐẠT", blocked: "⛔ CHẶN MERGE", "needs-human": "🙋 CẦN NGƯỜI XỬ LÝ" },
-  en: { pass: "✅ APPROVED", blocked: "⛔ BLOCK MERGE", "needs-human": "🙋 NEEDS A HUMAN" },
+  vi: { pass: "✅ ĐẠT", blocked: "⛔ CHẶN MERGE" },
+  en: { pass: "✅ APPROVED", blocked: "⛔ BLOCK MERGE" },
 };
 
 export const headlineFor = (v: Decision, lang: "vi" | "en") => HEADLINE[lang][v];

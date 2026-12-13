@@ -14,6 +14,7 @@ const profile = ProfileSchema.parse({
   vcs: { type: "github", repos: ["o/web"], integrationBranch: "develop" },
   work: {
     enabled: true,
+    repos: ["o/web"],
     repoPaths: { "o/web": "/code/web" },
     checks: ["bun test"],
     review: { marker: "<!-- rb -->" },
@@ -227,4 +228,39 @@ test("an incomplete security scan (a tool is missing) escalates at once: the wor
   expect(r.calls.implement).toBe(1);
   expect(r.cmds.some((c) => c.startsWith("gh pr create"))).toBe(false);
   expect(r.sent.some((t) => t.includes("trivy NOT INSTALLED"))).toBe(true);
+});
+
+test("scope: with onlyLabel set, tickets without that label are never picked", async () => {
+  const r = rig({ items: [item(51, ["P1"]), item(52, ["P3", "crew-ok"])] });
+  r.deps.profile = ProfileSchema.parse({ ...profile, work: { ...profile.work, onlyLabel: "crew-ok" } });
+  await runWorkTick(r.deps);
+  expect(r.cmds.join("\n")).toContain("gh issue edit 52");
+  expect(r.cmds.join("\n")).not.toContain("gh issue edit 51");
+});
+
+test("scope: tickets are routed only to repos listed in work.repos", async () => {
+  const r = rig({ items: [item(51)] });
+  r.deps.profile = ProfileSchema.parse({
+    ...profile,
+    vcs: { ...profile.vcs, repos: ["o/web", "o/api"] },
+    work: {
+      ...profile.work,
+      repos: ["o/web"],
+      repoPaths: { "o/web": "/code/web", "o/api": "/code/api" },
+      routing: [{ match: "ticket", repo: "o/api" }],
+    },
+  });
+  await runWorkTick(r.deps);
+  expect(r.cmds.join("\n")).not.toContain("o/api");
+});
+
+test("limits: at most maxJobsPerDay tickets are started per day", async () => {
+  const r = rig({ items: [item(51), item(52), item(53)] });
+  r.deps.profile = ProfileSchema.parse({ ...profile, work: { ...profile.work, maxJobsPerDay: 2 } });
+  for (let i = 0; i < 6; i++) {
+    r.store.setKv("work:job", "");
+    r.store.setKv("watch:fp", "");
+    await runWorkTick(r.deps);
+  }
+  expect(r.cmds.filter((c) => c.includes("worktree")).length).toBe(2);
 });

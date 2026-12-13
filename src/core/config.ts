@@ -18,7 +18,7 @@ export function isValidTimezone(tz: string): boolean {
 
 const timezone = z.string().refine(isValidTimezone, "must be an IANA timezone such as Asia/Ho_Chi_Minh");
 
-export const ProfileSchema = z.object({
+const BaseProfile = z.object({
   name: z.string().min(1),
   timezone: timezone.default("Asia/Ho_Chi_Minh"),
   language: z.enum(["vi", "en"]).default("vi"),
@@ -45,6 +45,9 @@ export const ProfileSchema = z.object({
       pollSeconds: z.number().int().min(60).default(120),
       maxFixRounds: z.number().int().min(1).max(10).default(3),
       branchPrefix: z.string().min(1).default("bot/"),
+      repos: z.array(z.string().min(1)).default([]),
+      onlyLabel: z.string().min(1).optional(),
+      maxJobsPerDay: z.number().int().positive().default(3),
       repoPaths: z.record(z.string(), z.string()).default({}),
       routing: z.array(z.object({ match: z.string(), repo: z.string() })).default([]),
       checks: z.array(z.string()).default([]),
@@ -64,6 +67,8 @@ export const ProfileSchema = z.object({
       pollSeconds: 120,
       maxFixRounds: 3,
       branchPrefix: "bot/",
+      repos: [],
+      maxJobsPerDay: 3,
       repoPaths: {},
       routing: [],
       checks: [],
@@ -80,7 +85,13 @@ export const ProfileSchema = z.object({
       skipLabels: z.array(z.string()).default(["wip", "no-auto-merge", "human-review"]),
       marker: z.string().min(1).default("<!-- vicrew-review -->"),
       rubric: z.string().optional(),
-      maxDiffBytes: z.number().int().positive().default(120000),
+      repos: z.array(z.string().min(1)).default([]),
+      only: z.enum(["crew", "all"]).default("crew"),
+      since: z.string().datetime().optional(),
+      maxPerTick: z.number().int().positive().default(3),
+      maxPerDay: z.number().int().positive().default(20),
+      autoMergeRepos: z.array(z.string().min(1)).default([]),
+      chunkBytes: z.number().int().min(1000).default(60000),
     })
     .default({
       enabled: false,
@@ -90,13 +101,43 @@ export const ProfileSchema = z.object({
       autoMerge: "off",
       skipLabels: ["wip", "no-auto-merge", "human-review"],
       marker: "<!-- vicrew-review -->",
-      maxDiffBytes: 120000,
+      repos: [],
+      only: "crew",
+      maxPerTick: 3,
+      maxPerDay: 20,
+      autoMergeRepos: [],
+      chunkBytes: 60000,
     }),
   vcs: z.object({
     type: z.literal("github"),
     repos: z.array(z.string().min(1)).min(1),
     integrationBranch: z.string().min(1),
   }),
+});
+
+export const ProfileSchema = BaseProfile.superRefine((p, ctx) => {
+  const code = new Set(p.vcs.repos);
+  const bad = (path: (string | number)[], message: string) =>
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
+  const inCode = (xs: string[]) => xs.length > 0 && xs.every((r) => code.has(r));
+  if (p.reviewer.enabled && !inCode(p.reviewer.repos))
+    bad(
+      ["reviewer", "repos"],
+      "list the repos to review (each must be in vcs.repos); nothing is reviewed by default",
+    );
+  if (
+    p.reviewer.autoMerge === "squash" &&
+    (p.reviewer.autoMergeRepos.length === 0 ||
+      !p.reviewer.autoMergeRepos.every((r) => p.reviewer.repos.includes(r)))
+  )
+    bad(["reviewer", "autoMergeRepos"], "auto-merge needs autoMergeRepos, each one also in reviewer.repos");
+  if (p.work.enabled) {
+    if (!inCode(p.work.repos))
+      bad(["work", "repos"], "list the repos the crew may work in (each must be in vcs.repos)");
+    for (const r of p.work.repos)
+      if (!p.work.repoPaths[r])
+        bad(["work", "repoPaths", r], `repoPaths needs a local checkout path for ${r}`);
+  }
 });
 
 export type Profile = z.infer<typeof ProfileSchema>;

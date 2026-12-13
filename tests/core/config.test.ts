@@ -61,3 +61,35 @@ test("security section defaults to off with high fail threshold and validates to
   writeFileSync(q, JSON.stringify({ ...minimal, security: { mode: "both", tools: ["trivy", "bogus"] } }));
   expect(() => loadProfile(q)).toThrow(/security/);
 });
+
+test("automation must be scoped explicitly: enabling without repos, or naming unknown repos, is refused", () => {
+  const base = { ...minimal, vcs: { type: "github", repos: ["o/a", "o/b"], integrationBranch: "develop" } };
+  const bad = (extra: Record<string, unknown>, re: RegExp) => {
+    const p = join(tmp(), "s.json");
+    writeFileSync(p, JSON.stringify({ ...base, ...extra }));
+    expect(() => loadProfile(p)).toThrow(re);
+  };
+  bad({ reviewer: { enabled: true } }, /reviewer\.repos/);
+  bad({ reviewer: { enabled: true, repos: ["o/zzz"] } }, /reviewer\.repos/);
+  bad({ reviewer: { enabled: true, repos: ["o/a"], autoMerge: "squash" } }, /autoMergeRepos/);
+  bad(
+    { reviewer: { enabled: true, repos: ["o/a"], autoMerge: "squash", autoMergeRepos: ["o/b"] } },
+    /autoMergeRepos/,
+  );
+  bad({ work: { enabled: true } }, /work\.repos/);
+  bad({ work: { enabled: true, repos: ["o/a"] } }, /repoPaths/);
+  const ok = join(tmp(), "ok.json");
+  writeFileSync(
+    ok,
+    JSON.stringify({
+      ...base,
+      reviewer: { enabled: true, repos: ["o/a"] },
+      work: { enabled: true, repos: ["o/a"], repoPaths: { "o/a": "/x" } },
+    }),
+  );
+  const c = loadProfile(ok);
+  expect(c.reviewer.only).toBe("crew");
+  expect(c.reviewer.maxPerTick).toBe(3);
+  expect(c.reviewer.maxPerDay).toBe(20);
+  expect(c.work.maxJobsPerDay).toBe(3);
+});
