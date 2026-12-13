@@ -44,6 +44,7 @@ export class ZaloNotifier implements Notifier {
   async send(text: string): Promise<{ ok: boolean; error?: string }> {
     try {
       for (const part of splitMessage(text)) {
+        if (part.trim() === "") continue;
         const res = await this.f(`https://bot-api.zaloplatforms.com/bot${this.token}/sendMessage`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
