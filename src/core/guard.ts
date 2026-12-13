@@ -1,0 +1,228 @@
+export type GuardOpts = {
+  integrationBranch: string;
+  botPrefix?: string;
+  currentBranch?: string;
+  claimLabel?: string;
+  doneLabel?: string;
+  extraDeny?: string[];
+};
+export type Verdict = { allow: true } | { allow: false; rule: string; reason: string };
+
+const deny = (rule: string, reason: string): Verdict => ({ allow: false, rule, reason });
+const ALLOW: Verdict = { allow: true };
+const READ_ONLY = new Set([
+  "cat",
+  "less",
+  "more",
+  "head",
+  "tail",
+  "grep",
+  "rg",
+  "wc",
+  "ls",
+  "stat",
+  "diff",
+  "file",
+]);
+
+/** Quote-aware split of a shell line into simple commands (on ; && || | newline). */
+function splitSegments(line: string): string[] {
+  const segs: string[] = [];
+  let cur = "";
+  let q: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i] as string;
+    if (q) {
+      cur += ch;
+      if (ch === q) q = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      q = ch;
+      cur += ch;
+    } else if (ch === ";" || ch === "\n" || ch === "|" || (ch === "&" && line[i + 1] === "&")) {
+      if (ch === "&" || (ch === "|" && line[i + 1] === "|")) i++;
+      segs.push(cur);
+      cur = "";
+    } else cur += ch;
+  }
+  segs.push(cur);
+  return segs.map((s) => s.trim()).filter(Boolean);
+}
+
+export function tokenize(s: string): string[] {
+  const out: string[] = [];
+  for (const m of s.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)) out.push(m[1] ?? m[2] ?? m[3] ?? "");
+  return out;
+}
+
+const refName = (spec: string) =>
+  spec
+    .replace(/^\+/, "")
+    .split(":")
+    .pop()
+    ?.replace(/^refs\/heads\//, "") ?? "";
+
+function checkPush(args: string[], o: GuardOpts): Verdict {
+  const bot = o.botPrefix ?? "bot/";
+  if (args.some((a) => ["--all", "--mirror", "--tags", "--prune"].includes(a)))
+    return deny("push-scope", "pushing all refs, mirrors or tags is not allowed");
+  const pos = args.filter((a) => !a.startsWith("-"));
+  const refs = pos.slice(1);
+  if (refs.length === 0 || (refs.length === 1 && refs[0] === "HEAD")) {
+    if (o.currentBranch?.startsWith(bot)) return ALLOW;
+    return deny("push-needs-bot-branch", `name a ${bot}* branch explicitly (current branch is not one)`);
+  }
+  for (const r of refs) {
+    const dst = refName(r);
+    if (!dst.startsWith(bot))
+      return deny("protected-branch", `pushes may only target ${bot}* branches, not "${dst}"`);
+  }
+  return ALLOW;
+}
+
+const GH_VALUE_FLAGS = new Set([
+  "-X",
+  "--method",
+  "-H",
+  "--header",
+  "-f",
+  "-F",
+  "--field",
+  "--raw-field",
+  "--jq",
+  "-q",
+  "--template",
+  "-t",
+  "--input",
+  "--hostname",
+  "--cache",
+]);
+
+function checkGhApi(args: string[]): Verdict {
+  let method = "";
+  let path = "";
+  let hasBody = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string;
+    if (a === "-X" || a === "--method") method = (args[++i] ?? "").toUpperCase();
+    else if (a.startsWith("--method=")) method = a.slice(9).toUpperCase();
+    else if (["-f", "-F", "--field", "--raw-field", "--input"].includes(a)) {
+      hasBody = true;
+      i++;
+    } else if (GH_VALUE_FLAGS.has(a)) i++;
+    else if (!a.startsWith("-") && !path) path = a.replace(/^\//, "");
+  }
+  const m = method || (hasBody ? "POST" : "GET");
+  if (/\/merge$/.test(path) && m !== "GET") return deny("no-merge", "merging is done by the owner only");
+  if (m === "GET") return ALLOW;
+  if (m === "POST" && /^repos\/[^/]+\/[^/]+\/(issues|pulls)\/\d+\/comments$/.test(path)) return ALLOW;
+  return deny("gh-write", `gh api ${m} ${path} is not allowed (only comments may be written)`);
+}
+
+function checkGh(args: string[], o: GuardOpts): Verdict {
+  const [grp, sub = "", ...rest] = args;
+  const flagVal = (names: string[]): string | undefined => {
+    for (let i = 0; i < rest.length; i++) {
+      const a = rest[i] as string;
+      if (names.includes(a)) return rest[i + 1];
+      const eq = names.find((n) => a.startsWith(`${n}=`));
+      if (eq) return a.slice(eq.length + 1);
+    }
+    return undefined;
+  };
+  if (grp === "release") return deny("no-deploy", "releasing is done by the owner only");
+  if (grp === "workflow") return deny("no-deploy", "running workflows may deploy; owner only");
+  if (grp === "api") return checkGhApi([sub, ...rest].filter(Boolean));
+  if (grp === "pr") {
+    if (sub === "merge") return deny("no-merge", "merging is done by the owner only");
+    if (["view", "list", "diff", "checks", "status", "comment", "checkout"].includes(sub)) return ALLOW;
+    if (sub === "create") {
+      return flagVal(["--base", "-B"]) === o.integrationBranch
+        ? ALLOW
+        : deny("mr-base", `MRs must target ${o.integrationBranch} (pass --base ${o.integrationBranch})`);
+    }
+    if (sub === "edit" && !flagVal(["--base", "-B"])) return ALLOW;
+  }
+  if (grp === "issue") {
+    if (["view", "list", "comment", "status"].includes(sub)) return ALLOW;
+    if (sub === "edit") {
+      const labels = [flagVal(["--add-label"]), flagVal(["--remove-label"])].filter(Boolean) as string[];
+      const allowed = [o.claimLabel, o.doneLabel].filter(Boolean);
+      const onlyLabels = rest.every(
+        (a) =>
+          !a.startsWith("-") ||
+          a.startsWith("--add-label") ||
+          a.startsWith("--remove-label") ||
+          a === "--repo" ||
+          a === "-R" ||
+          a.startsWith("--repo="),
+      );
+      if (labels.length && onlyLabels && labels.every((l) => l.split(",").every((x) => allowed.includes(x))))
+        return ALLOW;
+    }
+  }
+  if (grp === "auth" && sub === "status") return ALLOW;
+  if (grp === "repo" && ["view", "clone"].includes(sub)) return ALLOW;
+  if (grp === "run" && ["list", "view"].includes(sub)) return ALLOW;
+  if (grp === "search") return ALLOW;
+  return deny("gh-write", `gh ${grp} ${sub} is not allowed`);
+}
+
+function checkSimple(argv: string[], o: GuardOpts): Verdict {
+  const joined = argv.join(" ");
+  for (const re of o.extraDeny ?? [])
+    if (new RegExp(re).test(joined)) return deny("profile-rule", `blocked by profile rule /${re}/`);
+  const bin = (argv[0] ?? "").split("/").pop() ?? "";
+  const sub = argv[1] ?? "";
+
+  if (["sh", "bash", "zsh"].includes(bin) && argv.includes("-c")) {
+    const inner = argv[argv.indexOf("-c") + 1] ?? "";
+    return checkCommand(inner, o);
+  }
+  if (
+    argv.some((t) => /\.claude\/CLAUDE\.md$/.test(t)) &&
+    (!READ_ONLY.has(bin) || argv.some((t) => t === ">" || t === ">>"))
+  ) {
+    return deny("global-config", "the owner's global CLAUDE.md is never edited by the crew");
+  }
+  const deployish =
+    (bin === "eas" && ["submit", "update"].includes(sub)) ||
+    (bin === "vercel" && argv.includes("--prod")) ||
+    (bin === "terraform" && ["apply", "destroy"].includes(sub)) ||
+    (bin === "kubectl" && ["apply", "delete", "rollout", "replace"].includes(sub)) ||
+    (["npm", "pnpm", "yarn", "bun"].includes(bin) && ["publish", "deploy"].includes(sub)) ||
+    (["firebase", "fastlane", "serverless", "sls"].includes(bin) && sub === "deploy") ||
+    (bin === "fastlane" && ["release", "pilot", "deliver", "supply"].includes(sub));
+  if (deployish) return deny("no-deploy", "deploying and publishing is done by the owner only");
+
+  const WRAPPERS = new Set(["env", "nohup", "time", "nice", "command", "exec", "xargs", "sudo", "timeout"]);
+  if (WRAPPERS.has(bin)) {
+    const rest = argv
+      .slice(1)
+      .filter(
+        (t, i, all) =>
+          !(t.includes("=") && !t.startsWith("-") && i < all.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(t)),
+      );
+    if (rest.length) return checkSimple(rest, o);
+  }
+  if (bin === "git") {
+    // skip git's global options to find the real subcommand
+    let i = 1;
+    while (i < argv.length && (argv[i] as string).startsWith("-"))
+      i += ["-C", "-c", "--git-dir", "--work-tree", "--namespace"].includes(argv[i] as string) ? 2 : 1;
+    if (argv[i] === "push") return checkPush(argv.slice(i + 1), o);
+  }
+  if (bin === "gh") return checkGh(argv.slice(1), o);
+  return ALLOW;
+}
+
+/** Decides whether the crew may run a command. Accepts an argv array or a shell line. */
+export function checkCommand(cmd: string | string[], o: GuardOpts): Verdict {
+  const segments = Array.isArray(cmd) ? [cmd] : splitSegments(cmd).map(tokenize);
+  for (const argv of segments) {
+    const v = checkSimple(argv, o);
+    if (!v.allow) return v;
+  }
+  return ALLOW;
+}

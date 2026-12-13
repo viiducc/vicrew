@@ -1,0 +1,79 @@
+import { Database } from "bun:sqlite";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export type Note = {
+  title: string;
+  situation: string;
+  lesson: string;
+  evidence: string;
+  tags: string[];
+  date?: string;
+};
+export type Hit = { path: string; title: string; snippet: string };
+
+const slug = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 50) || "note";
+
+function section(md: string, name: string): string {
+  const m = new RegExp(`## ${name}\\n([\\s\\S]*?)(?=\\n## |$)`).exec(md);
+  return (m?.[1] ?? "").trim();
+}
+
+/** Markdown files are the source of truth; the SQLite FTS5 index is a rebuildable cache. */
+export class Knowledge {
+  private db: Database;
+
+  constructor(private dir: string) {
+    mkdirSync(dir, { recursive: true });
+    this.db = new Database(join(dir, ".index.sqlite"));
+    this.db.run(
+      "CREATE VIRTUAL TABLE IF NOT EXISTS notes USING fts5(title, situation, lesson, evidence, tags, path UNINDEXED)",
+    );
+  }
+
+  add(n: Note): string {
+    const date = n.date ?? new Date().toISOString().slice(0, 10);
+    let path = join(this.dir, `${date}-${slug(n.title)}.md`);
+    for (let i = 2; existsSync(path); i++) path = join(this.dir, `${date}-${slug(n.title)}-${i}.md`);
+    const md = `---\ntitle: ${n.title}\ndate: ${date}\ntags: [${n.tags.join(", ")}]\n---\n\n## Situation\n${n.situation}\n\n## Lesson\n${n.lesson}\n\n## Evidence\n${n.evidence}\n`;
+    writeFileSync(path, md);
+    this.index(path, md);
+    return path;
+  }
+
+  private index(path: string, md: string): void {
+    const title = /^title: (.*)$/m.exec(md)?.[1] ?? path;
+    const tags = /^tags: \[(.*)\]$/m.exec(md)?.[1] ?? "";
+    this.db
+      .query("INSERT INTO notes (title, situation, lesson, evidence, tags, path) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(title, section(md, "Situation"), section(md, "Lesson"), section(md, "Evidence"), tags, path);
+  }
+
+  reindex(): void {
+    this.db.run("DELETE FROM notes");
+    for (const f of readdirSync(this.dir).filter((f) => f.endsWith(".md"))) {
+      const p = join(this.dir, f);
+      this.index(p, readFileSync(p, "utf8"));
+    }
+  }
+
+  search(query: string, limit = 5): Hit[] {
+    const terms = query.match(/[\p{L}\p{N}]+/gu) ?? [];
+    if (terms.length === 0) return [];
+    const q = terms.map((t) => `"${t}"`).join(" OR ");
+    const rows = this.db
+      .query(
+        "SELECT title, path, snippet(notes, 2, '[', ']', '…', 12) AS snippet FROM notes WHERE notes MATCH ? ORDER BY bm25(notes) LIMIT ?",
+      )
+      .all(q, limit) as Hit[];
+    return rows;
+  }
+}

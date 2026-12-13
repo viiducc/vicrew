@@ -10,7 +10,7 @@ work live in [Herdr](https://herdr.dev) as an office of little agents.
 
 <p align="center"><sub>Eleven agents in <a href="https://herdr.dev">Herdr</a> using the <a href="https://github.com/michaellandi/herdr-office-layout">herdr-office-layout</a> (MIT) by michaellandi. Each agent reports <code>working / blocked / done</code> through Herdr's OSC 7501 status protocol, the same mechanism vicrew will use. Demo agents are scripted.</sub></p>
 
-> Status: **P0+P1 built** — config, Zalo notifier, daily report at your chosen time, guided `vicrew setup`, launchd service, one-command installer, Herdr status + office installer. **Next (P2):** the autonomous work loop, command guard, and event-driven wake-up. See `docs/superpowers/`.
+> Status: **P0–P2 + knowledge built** — daily report and message templates, guided setup, launchd service, security scanning, and the autonomous work loop (ticket → MR → review → fix), command guard, idle wake-up and a local knowledge base. The work loop is **off by default** and has been tested with fakes, not yet against a live repo. **Next:** running the daemon inside Herdr (P3), more idle modes and trackers (P5). See `docs/superpowers/`.
 
 ## What it does
 - **Daily report** at a set time (default 07:00): yesterday / today / blockers, sent to Zalo.
@@ -42,6 +42,22 @@ Then everyday commands: `vicrew status`, `vicrew doctor`, `vicrew report --now`,
 bun install
 bun run src/cli.ts setup
 ```
+
+## Work loop (off by default)
+Turn it on per profile with `"work": { "enabled": true, ... }` (see `examples/shop/`). Each poll (default 120 s) is a cheap `gh` read with no model call; the crew only wakes when a ticket, comment or MR changes.
+
+1. **Pick** the next unclaimed ticket (P1 first), claim it with your claim label, branch `bot/<ticket>-<slug>` from the integration branch in a separate git worktree.
+2. **Implement** with `claude -p` (narrow tool allowlist: edit files, `git add/commit`, test runners; no push, merge, `gh` or deploy).
+3. **Check**: your `work.checks` commands run in the worktree (the crew runs them itself and does not take the model's word), then the security scan.
+4. **Open an MR** into the integration branch and tell you on Zalo.
+5. **Wait and react**: the review bot's verdict is read from the MR comments (`work.review.marker` and patterns, language-agnostic). Blocked → a fix round (max `maxFixRounds`, then it hands the ticket to you). Needs a human, conflicts it cannot fix, or a closed MR → it tells you and moves on. Merged by you → label `done`, notify, write a lesson.
+
+Authority is enforced in code (`src/core/guard.ts`) on every command the loop itself runs: it can push only `bot/*` branches, open MRs only into the integration branch, comment and set its own labels. It can never merge, push `develop`/`staging`/`master`/`main`, deploy, publish, or edit your global `CLAUDE.md`; attempts are refused and logged as `guard_denied`. Add your own rules with `work.extraDeny` (regexes). The guard also strips `git -C`, `env`, `nohup` and shell wrappers before judging.
+
+Run one tick by hand with `vicrew work`. Lessons land in `~/.vicrew/<profile>/knowledge/` as markdown (Situation, Lesson, Evidence) with a rebuildable SQLite FTS5 index, and are searched before each new task. They stay local until you decide otherwise.
+
+## Message templates
+`vicrew templates` prints every message the crew can send (daily report, MR opened, review passed or blocked, build failed, ticket started/done/blocked, security findings, idle work, weekly summary, alert) in Vietnamese or English (`--lang en`). All fit Zalo's 2000-character limit.
 
 ## Security scanning
 `vicrew setup` has a guided step (step 5) where you pick **where** to scan and **which tools**. Nothing is on by default.

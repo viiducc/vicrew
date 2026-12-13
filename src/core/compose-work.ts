@@ -1,0 +1,43 @@
+import { join } from "node:path";
+import { formatScan, runScan } from "../adapters/scan/run";
+import { GithubPrSource } from "../adapters/vcs/prs";
+import type { Visual } from "../adapters/visual/types";
+import { ClaudeWorker } from "../adapters/worker/claude";
+import { bunRunner, type Runner } from "../util/exec";
+import type { Composed } from "./compose";
+import type { Profile } from "./config";
+import { Knowledge } from "./knowledge";
+import { collectSignals } from "./watch";
+import type { WorkDeps } from "./work";
+
+/** Wires the real adapters for the work loop. Only built when `work.enabled` is true. */
+export function composeWork(
+  profile: Profile,
+  c: Composed,
+  dir: string,
+  visual: Visual,
+  log: (m: string) => void,
+  runner: Runner = bunRunner,
+): WorkDeps {
+  const sec = profile.security;
+  const scanOn = (sec.mode === "local" || sec.mode === "both") && sec.tools.length > 0;
+  return {
+    profile,
+    store: c.store,
+    runner,
+    notifier: c.notifier,
+    visual,
+    worker: new ClaudeWorker(runner),
+    tracker: c.tracker,
+    prs: new GithubPrSource(runner),
+    scan: async (target) => {
+      if (!scanOn) return { status: "off", text: "" };
+      const s = await runScan({ runner, dir: target, tools: sec.tools, failOn: sec.failOn });
+      return { status: s.ok ? "pass" : s.incomplete ? "incomplete" : "fail", text: formatScan(s) };
+    },
+    signals: () => collectSignals(runner, { trackerRepo: profile.tracker.repo, repos: profile.vcs.repos }),
+    knowledge: new Knowledge(join(dir, "knowledge")),
+    now: Date.now,
+    log,
+  };
+}

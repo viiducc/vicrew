@@ -1,0 +1,13 @@
+export type WorkInput = {
+  id: string;
+  title: string;
+  url: string;
+  worktree: string;
+  notes: string[];
+  feedback?: string;
+  playbook?: string;
+};
+export type WorkResult = { ok: boolean; summary: string; evidence?: string };
+export interface Worker {
+  implement(j: WorkInput): Promise<WorkResult>;
+}

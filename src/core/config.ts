@@ -39,6 +39,37 @@ export const ProfileSchema = z.object({
       failOn: z.enum(["critical", "high", "medium", "low"]).default("high"),
     })
     .default({ mode: "off", tools: [], failOn: "high" }),
+  work: z
+    .object({
+      enabled: z.boolean().default(false),
+      pollSeconds: z.number().int().min(60).default(120),
+      maxFixRounds: z.number().int().min(1).max(10).default(3),
+      branchPrefix: z.string().min(1).default("bot/"),
+      repoPaths: z.record(z.string(), z.string()).default({}),
+      routing: z.array(z.object({ match: z.string(), repo: z.string() })).default([]),
+      checks: z.array(z.string()).default([]),
+      playbook: z.string().optional(),
+      review: z
+        .object({
+          marker: z.string().optional(),
+          pass: z.string().optional(),
+          blocked: z.string().optional(),
+          needsHuman: z.string().optional(),
+        })
+        .default({}),
+      extraDeny: z.array(z.string()).default([]),
+    })
+    .default({
+      enabled: false,
+      pollSeconds: 120,
+      maxFixRounds: 3,
+      branchPrefix: "bot/",
+      repoPaths: {},
+      routing: [],
+      checks: [],
+      review: {},
+      extraDeny: [],
+    }),
   vcs: z.object({
     type: z.literal("github"),
     repos: z.array(z.string().min(1)).min(1),

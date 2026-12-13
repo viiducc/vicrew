@@ -1,0 +1,75 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Knowledge } from "../../src/core/knowledge";
+
+const mk = () => new Knowledge(mkdtempSync(join(tmpdir(), "vicrew-k-")));
+
+test("add writes a markdown note: frontmatter plus Situation, Lesson, Evidence", () => {
+  const k = mk();
+  const p = k.add({
+    title: "Stock totals ignore paginated pages",
+    situation: "Totals looked wrong on page 2.",
+    lesson: "Sum on the server, not per page.",
+    evidence: "ticket #51",
+    tags: ["inventory", "bug"],
+    date: "2026-12-13",
+  });
+  const md = readFileSync(p, "utf8");
+  expect(md.startsWith("---\n")).toBe(true);
+  expect(md).toContain("title: Stock totals ignore paginated pages");
+  expect(md).toContain("tags: [inventory, bug]");
+  for (const h of ["## Situation", "## Lesson", "## Evidence"]) expect(md).toContain(h);
+  expect(p.endsWith(".md")).toBe(true);
+});
+
+test("search finds notes by words in any section, ranked, and nothing for unrelated words", () => {
+  const k = mk();
+  k.add({
+    title: "Paginated totals",
+    situation: "stock-in list",
+    lesson: "aggregate on the server",
+    evidence: "#51",
+    tags: [],
+  });
+  k.add({
+    title: "Login redirect",
+    situation: "session expired",
+    lesson: "keep the session on network errors",
+    evidence: "#17",
+    tags: [],
+  });
+  const hits = k.search("server aggregate");
+  expect(hits[0]?.title).toBe("Paginated totals");
+  expect(k.search("session")[0]?.title).toBe("Login redirect");
+  expect(k.search("kubernetes")).toEqual([]);
+});
+
+test("search tolerates punctuation and quotes in the query", () => {
+  const k = mk();
+  k.add({ title: "Quote's test", situation: "s", lesson: "l", evidence: "e", tags: [] });
+  expect(() => k.search(`it's "weird" AND (query) *`)).not.toThrow();
+});
+
+test("same title twice does not overwrite: files get distinct names", () => {
+  const k = mk();
+  const a = k.add({ title: "Same", situation: "1", lesson: "1", evidence: "1", tags: [] });
+  const b = k.add({ title: "Same", situation: "2", lesson: "2", evidence: "2", tags: [] });
+  expect(a).not.toBe(b);
+});
+
+test("reindex rebuilds the index from the markdown files (the files are the source of truth)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vicrew-k-"));
+  new Knowledge(dir).add({
+    title: "Durable",
+    situation: "s",
+    lesson: "survives restarts",
+    evidence: "e",
+    tags: ["t"],
+  });
+  const again = new Knowledge(dir);
+  again.reindex();
+  expect(again.search("survives")[0]?.title).toBe("Durable");
+  expect(readdirSync(dir).filter((f) => f.endsWith(".md"))).toHaveLength(1);
+});

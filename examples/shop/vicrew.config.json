@@ -2,8 +2,13 @@
   "name": "shop",
   "timezone": "Asia/Ho_Chi_Minh",
   "language": "en",
-  "report": { "time": "07:00" },
-  "notify": { "type": "zalo", "dailyCap": 20 },
+  "report": {
+    "time": "07:00"
+  },
+  "notify": {
+    "type": "zalo",
+    "dailyCap": 20
+  },
   "tracker": {
     "type": "github",
     "repo": "acme/shop-tickets",
@@ -14,5 +19,25 @@
     "type": "github",
     "repos": ["acme/shop-web", "acme/shop-api"],
     "integrationBranch": "develop"
+  },
+  "work": {
+    "enabled": false,
+    "pollSeconds": 120,
+    "maxFixRounds": 3,
+    "repoPaths": {
+      "acme/shop-web": "/Users/you/code/shop-web",
+      "acme/shop-api": "/Users/you/code/shop-api"
+    },
+    "routing": [
+      {
+        "match": "api|backend",
+        "repo": "acme/shop-api"
+      }
+    ],
+    "checks": ["bun test"],
+    "review": {
+      "marker": "<!-- review-bot -->"
+    },
+    "extraDeny": []
   }
 }

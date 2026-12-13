@@ -18,7 +18,14 @@ const vn = (d: number, h: number, m: number) => Date.UTC(2026, 11, d, h - 7, m);
 function harness(
   startMs: number,
   sendReport: () => Promise<void>,
-  o: { ticks?: number; visual?: Visual; profile?: Profile; reportTimeoutMs?: number } = {},
+  o: {
+    ticks?: number;
+    visual?: Visual;
+    profile?: Profile;
+    reportTimeoutMs?: number;
+    work?: () => Promise<void>;
+    workEveryTicks?: number;
+  } = {},
 ) {
   let now = startMs;
   const store = new Store(":memory:");
@@ -43,6 +50,7 @@ function harness(
       log: () => {},
       ...(o.visual ? { visual: o.visual } : {}),
       ...(o.reportTimeoutMs ? { reportTimeoutMs: o.reportTimeoutMs } : {}),
+      ...(o.work ? { work: o.work, workEveryTicks: o.workEveryTicks ?? 1 } : {}),
     });
   return { run, store, dir };
 }
@@ -159,4 +167,26 @@ test("visual: working then idle around a report, blocked on failure", async () =
     { ticks: 6, visual },
   ).run();
   expect(states.slice(0, 4)).toEqual(["working", "blocked", "working", "idle"]);
+});
+
+test("work runs every N ticks, and a work failure never stops the daemon or the report", async () => {
+  let works = 0;
+  let sent = 0;
+  const h = harness(
+    vn(12, 9, 0),
+    async () => {
+      sent++;
+    },
+    {
+      ticks: 7,
+      work: async () => {
+        works++;
+        throw new Error("work boom");
+      },
+      workEveryTicks: 3,
+    },
+  );
+  await h.run();
+  expect(works).toBe(3); // ticks 1, 4, 7
+  expect(sent).toBe(1);
 });

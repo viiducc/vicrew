@@ -1,0 +1,453 @@
+import { dirname, join } from "node:path";
+import type { Notifier } from "../adapters/notify/types";
+import { classifyReview, type ReviewVerdict } from "../adapters/review/classify";
+import type { Item, Tracker } from "../adapters/tracker/types";
+import type { PrInfo, PrSource } from "../adapters/vcs/prs";
+import type { Visual } from "../adapters/visual/types";
+import type { Worker } from "../adapters/worker/types";
+import type { Runner } from "../util/exec";
+import type { Profile } from "./config";
+import { checkCommand, type GuardOpts, tokenize } from "./guard";
+import { type Action, decide } from "./loop";
+import { pickNextItems } from "./report";
+import type { Store } from "./state";
+import { renderMrOpened, renderReviewResult, renderTicketUpdate } from "./templates";
+import { checkWake, type Signals } from "./watch";
+
+export type { PrInfo, Worker };
+export type ScanOutcome = { status: "pass" | "fail" | "incomplete" | "off"; text: string };
+
+export type WorkDeps = {
+  profile: Profile;
+  store: Store;
+  runner: Runner;
+  notifier: Notifier;
+  visual: Visual;
+  worker: Worker;
+  tracker: Tracker;
+  prs: PrSource;
+  scan: (dir: string) => Promise<ScanOutcome>;
+  signals: () => Promise<Signals>;
+  knowledge?: {
+    add: (n: {
+      title: string;
+      situation: string;
+      lesson: string;
+      evidence: string;
+      tags: string[];
+    }) => string;
+    search?: (q: string) => { snippet: string }[];
+  };
+  now: () => number;
+  log: (m: string) => void;
+};
+
+type Job = {
+  id: string;
+  title: string;
+  url: string;
+  repo: string;
+  branch: string;
+  worktree: string;
+  testsOk?: boolean;
+  scan: ScanOutcome["status"];
+  scanText?: string;
+  fixRounds: number;
+  attempts: number;
+  secFixes: number;
+  phase: "implementing" | "awaiting-review";
+  summary?: string;
+  evidence?: string;
+  prNumber?: number;
+  prUrl?: string;
+};
+
+export function guardedRunner(runner: Runner, opts: GuardOpts, store: Store, now: () => number): Runner {
+  return async (cmd, o) => {
+    const v = checkCommand(cmd, opts);
+    if (!v.allow) {
+      store.addEvent({
+        ts: now(),
+        kind: "guard_denied",
+        detail: `${v.rule}: ${cmd.join(" ").slice(0, 200)}`,
+      });
+      throw new Error(`guard blocked (${v.rule}): ${v.reason}`);
+    }
+    return runner(cmd, o);
+  };
+}
+
+const slug = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 30) || "work";
+const ticketNumber = (id: string) => /(\d+)$/.exec(id)?.[1] ?? id;
+const MAX_STEPS = 8;
+
+export async function runWorkTick(d: WorkDeps): Promise<void> {
+  const p = d.profile;
+  const w = p.work;
+  const lang = p.language;
+  const guardOpts: GuardOpts = {
+    integrationBranch: p.vcs.integrationBranch,
+    botPrefix: w.branchPrefix,
+    ...(p.tracker.claimLabel ? { claimLabel: p.tracker.claimLabel } : {}),
+    ...(p.tracker.doneLabel ? { doneLabel: p.tracker.doneLabel } : {}),
+    extraDeny: w.extraDeny,
+  };
+  const run = guardedRunner(d.runner, guardOpts, d.store, d.now);
+  const say = async (text: string) => {
+    const r = await d.notifier.send(text);
+    if (!r.ok) d.log(`notify failed: ${r.error}`);
+  };
+  const loadJob = (): Job | undefined => {
+    const raw = d.store.getKv("work:job");
+    return raw ? (JSON.parse(raw) as Job) : undefined;
+  };
+  const saveJob = (j: Job) => d.store.setKv("work:job", JSON.stringify(j));
+  const endJob = (skip?: string) => {
+    d.store.setKv("work:job", "");
+    d.store.setKv("watch:fp", ""); // look again right away: more work may be waiting
+    if (skip)
+      d.store.setKv(
+        "work:skip",
+        JSON.stringify([...(JSON.parse(d.store.getKv("work:skip") || "[]") as string[]), skip]),
+      );
+  };
+  const state = (role: string, s: "idle" | "working" | "done" | "blocked", detail?: string) =>
+    d.visual.setState(role, s, detail);
+  const checks = async (j: Job): Promise<boolean> => {
+    for (const c of w.checks) {
+      const r = await run(tokenize(c), { cwd: j.worktree, timeoutMs: 20 * 60_000 });
+      if (r.code !== 0) return false;
+    }
+    return true;
+  };
+
+  const escalate = async (j: Job, kind: "needs-human" | "blocked", reason: string) => {
+    const note =
+      kind === "needs-human"
+        ? `${lang === "vi" ? "Cần người xử lý" : "Needs a human"}: ${reason}${j.prUrl ? ` ${j.prUrl}` : ""}`
+        : reason;
+    await say(
+      renderTicketUpdate({ id: `#${j.id}`, title: j.title, state: "blocked", note, url: j.url }, lang),
+    );
+    state("coder", "blocked", `#${j.id}`);
+    endJob(j.id);
+  };
+
+  const implement = async (j: Job, feedback?: string): Promise<void> => {
+    state("coder", "working", `#${j.id}`);
+    const notes = d.knowledge?.search?.(j.title).map((h) => h.snippet) ?? [];
+    const res = await d.worker.implement({
+      id: j.id,
+      title: j.title,
+      url: j.url,
+      worktree: j.worktree,
+      notes,
+      ...(feedback ? { feedback } : {}),
+      ...(w.playbook ? { playbook: w.playbook } : {}),
+    });
+    j.summary = res.summary;
+    if (res.evidence) j.evidence = res.evidence;
+    state("tester", "working", `#${j.id}`);
+    const checksOk = res.ok && (await checks(j));
+    j.testsOk = checksOk;
+    if (checksOk) {
+      const s = await d.scan(j.worktree);
+      j.scan = s.status;
+      j.scanText = s.text;
+    }
+    state("tester", "idle");
+    saveJob(j);
+  };
+
+  const advance = async (j: Job): Promise<void> => {
+    for (let step = 0; step < MAX_STEPS; step++) {
+      let pr: PrInfo | undefined;
+      let review: ReviewVerdict = "none";
+      let headline = "";
+      let lastBody = "";
+      if (j.phase === "awaiting-review") {
+        pr = await d.prs.find(j.repo, j.branch);
+        if (pr) {
+          const comments = await d.prs.comments(j.repo, pr.number);
+          const c = classifyReview(comments, {
+            ...(w.review.marker ? { marker: w.review.marker } : {}),
+            ...(pr.headCommittedAt ? { headCommittedAt: pr.headCommittedAt } : {}),
+            patterns: {
+              ...(w.review.pass ? { pass: w.review.pass } : {}),
+              ...(w.review.blocked ? { blocked: w.review.blocked } : {}),
+              ...(w.review.needsHuman ? { needsHuman: w.review.needsHuman } : {}),
+            },
+          });
+          review = c.verdict;
+          headline = c.headline ?? "";
+          lastBody =
+            [...comments].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0]?.body ?? "";
+          j.prNumber = pr.number;
+          j.prUrl = pr.url;
+        }
+      }
+      const action: Action = decide(
+        {
+          ...(pr
+            ? {
+                pr: {
+                  state: pr.state,
+                  ...(pr.mergeable ? { mergeable: pr.mergeable } : {}),
+                  isDraft: pr.isDraft,
+                },
+              }
+            : {}),
+          review,
+          fixRounds: j.fixRounds,
+          ...(j.testsOk !== undefined ? { testsOk: j.testsOk } : {}),
+          scan: j.scan,
+        },
+        { maxFixRounds: w.maxFixRounds },
+      );
+
+      switch (action.do) {
+        case "implement":
+          if (++j.attempts > 3)
+            return escalate(
+              j,
+              "blocked",
+              lang === "vi"
+                ? "kiểm tra dự án vẫn lỗi sau 3 lần thử"
+                : "project checks still failing after 3 attempts",
+            );
+          await implement(j);
+          break;
+        case "fix-security":
+          if (j.scan === "incomplete")
+            return escalate(j, "blocked", j.scanText ?? "security scan is incomplete");
+          if (++j.secFixes > 2)
+            return escalate(
+              j,
+              "blocked",
+              lang === "vi" ? "quét bảo mật vẫn còn lỗi chặn" : "security scan still has blocking findings",
+            );
+          await implement(j, `Security scan findings to fix:\n${j.scanText ?? ""}`);
+          break;
+        case "open-mr": {
+          state("coder", "working", `MR #${j.id}`);
+          await run(["git", "push", "-u", "origin", j.branch], { cwd: j.worktree, timeoutMs: 120_000 });
+          const body = `Ticket: ${j.url}\n\n${j.summary ?? ""}\n\nChecks: ${w.checks.length ? "passed" : "none configured"} · Security scan: ${j.scan}`;
+          const r = await run(
+            [
+              "gh",
+              "pr",
+              "create",
+              "--repo",
+              j.repo,
+              "--base",
+              p.vcs.integrationBranch,
+              "--head",
+              j.branch,
+              "--title",
+              `${j.title} (#${j.id})`,
+              "--body",
+              body,
+            ],
+            { timeoutMs: 60_000 },
+          );
+          const url = r.stdout.trim().split("\n").pop() ?? "";
+          const number = Number(/\/pull\/(\d+)/.exec(url)?.[1] ?? 0);
+          j.phase = "awaiting-review";
+          j.prUrl = url;
+          if (number) j.prNumber = number;
+          saveJob(j);
+          await say(
+            renderMrOpened(
+              { repo: j.repo, number, title: j.title, url, ticket: `#${j.id}`, scan: j.scan },
+              lang,
+            ),
+          );
+          state("reviewer", "working", `MR #${number}`);
+          return;
+        }
+        case "wait":
+          state("reviewer", "working", "waiting for review");
+          saveJob(j);
+          return;
+        case "fix": {
+          const feedback =
+            action.reason === "conflicts"
+              ? `The MR conflicts with origin/${p.vcs.integrationBranch}. Fetch, merge or rebase it, resolve the conflicts and keep the tests green.`
+              : `Reviewer verdict: ${headline}\n\n${lastBody.slice(0, 1500)}`;
+          await implement(j, feedback);
+          if (!j.testsOk)
+            return escalate(
+              j,
+              "blocked",
+              lang === "vi" ? "kiểm tra lỗi sau khi sửa theo review" : "checks fail after the review fixes",
+            );
+          await run(["git", "push", "origin", j.branch], { cwd: j.worktree, timeoutMs: 120_000 });
+          j.fixRounds = action.round;
+          saveJob(j);
+          await say(
+            renderReviewResult(
+              {
+                repo: j.repo,
+                number: j.prNumber ?? 0,
+                title: j.title,
+                url: j.prUrl ?? j.url,
+                verdict: "blocked",
+                round: action.round,
+                summary: headline,
+              },
+              lang,
+            ),
+          );
+          return;
+        }
+        case "complete": {
+          if (p.tracker.doneLabel)
+            await run(
+              ["gh", "issue", "edit", j.id, "--repo", p.tracker.repo, "--add-label", p.tracker.doneLabel],
+              { timeoutMs: 60_000 },
+            );
+          await say(
+            renderTicketUpdate(
+              {
+                id: `#${j.id}`,
+                title: j.title,
+                state: "done",
+                url: j.url,
+                ...(j.summary ? { note: j.summary.slice(0, 200) } : {}),
+              },
+              lang,
+            ),
+          );
+          d.knowledge?.add({
+            title: j.title,
+            situation: `Ticket #${j.id} (${j.repo}): ${j.title}`,
+            lesson: j.summary ?? "",
+            evidence: j.evidence ?? j.url,
+            tags: [j.repo.split("/").pop() ?? j.repo],
+          });
+          state("reviewer", "done", `#${j.id}`);
+          endJob();
+          return;
+        }
+        case "escalate":
+          return escalate(j, action.kind, action.reason);
+      }
+    }
+    saveJob(j);
+  };
+
+  let job = loadJob();
+  if (!job) {
+    let wake = false;
+    try {
+      wake = checkWake(d.store, await d.signals()).wake;
+    } catch (e) {
+      d.log(`work: poll failed: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    if (!wake) {
+      state("planner", "idle");
+      return;
+    }
+    state("planner", "working", "looking for work");
+    const skip = JSON.parse(d.store.getKv("work:skip") || "[]") as string[];
+    const next = pickNextItems(await d.tracker.listOpen(), {
+      ...(p.tracker.claimLabel ? { claimLabel: p.tracker.claimLabel } : {}),
+      ...(p.tracker.doneLabel ? { doneLabel: p.tracker.doneLabel } : {}),
+      max: 20,
+    }).find((i) => !skip.includes(ticketNumber(i.id)));
+    if (!next) {
+      state("planner", "idle");
+      return;
+    }
+    job = await start(next);
+    if (!job) return;
+  }
+  await advance(job);
+  if (!loadJob()) state("planner", "idle");
+
+  async function start(item: Item): Promise<Job | undefined> {
+    const id = ticketNumber(item.id);
+    const haystack = `${item.title} ${item.labels.join(" ")}`;
+    const repo = w.routing.find((r) => new RegExp(r.match, "i").test(haystack))?.repo ?? p.vcs.repos[0] ?? "";
+    const repoPath = w.repoPaths[repo];
+    const base: Job = {
+      id,
+      title: item.title,
+      url: item.url,
+      repo,
+      branch: `${w.branchPrefix}${id}-${slug(item.title)}`,
+      worktree: "",
+      scan: "off",
+      fixRounds: 0,
+      attempts: 0,
+      secFixes: 0,
+      phase: "implementing",
+    };
+    if (!repoPath) {
+      await say(
+        renderTicketUpdate(
+          {
+            id: `#${id}`,
+            title: item.title,
+            state: "blocked",
+            note: `No local path configured for ${repo} (work.repoPaths).`,
+            url: item.url,
+          },
+          lang,
+        ),
+      );
+      endJob(id);
+      return undefined;
+    }
+    base.worktree = join(dirname(repoPath), `${repoPath.split("/").pop()}-worktrees`, id);
+    try {
+      if (p.tracker.claimLabel)
+        await run(
+          ["gh", "issue", "edit", id, "--repo", p.tracker.repo, "--add-label", p.tracker.claimLabel],
+          { timeoutMs: 60_000 },
+        );
+      await run(["git", "-C", repoPath, "fetch", "origin", p.vcs.integrationBranch], { timeoutMs: 120_000 });
+      await run(
+        [
+          "git",
+          "-C",
+          repoPath,
+          "worktree",
+          "add",
+          base.worktree,
+          "-b",
+          base.branch,
+          `origin/${p.vcs.integrationBranch}`,
+        ],
+        { timeoutMs: 120_000 },
+      );
+    } catch (e) {
+      await say(
+        renderTicketUpdate(
+          {
+            id: `#${id}`,
+            title: item.title,
+            state: "blocked",
+            note: e instanceof Error ? e.message : String(e),
+            url: item.url,
+          },
+          lang,
+        ),
+      );
+      endJob(id);
+      return undefined;
+    }
+    saveJob(base);
+    await say(renderTicketUpdate({ id: `#${id}`, title: item.title, state: "started", url: item.url }, lang));
+    return base;
+  }
+}

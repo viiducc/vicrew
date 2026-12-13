@@ -58,6 +58,8 @@ export type DaemonDeps = {
   signal?: AbortSignal;
   log?: (msg: string) => void;
   reportTimeoutMs?: number;
+  work?: () => Promise<void>;
+  workEveryTicks?: number;
 };
 
 const TICK_MS = 60_000;
@@ -81,6 +83,7 @@ export async function runDaemon(d: DaemonDeps): Promise<void> {
   const log = d.log ?? ((m: string) => console.log(`${new Date().toISOString()} ${m}`));
   const timeoutMs = d.reportTimeoutMs ?? 300_000;
 
+  let tick = 0;
   while (!d.signal?.aborted) {
     try {
       const t = now();
@@ -123,6 +126,14 @@ export async function runDaemon(d: DaemonDeps): Promise<void> {
     } catch (e) {
       log(`daemon tick error: ${e instanceof Error ? e.message : String(e)}`);
     }
+    if (d.work && tick % (d.workEveryTicks ?? 2) === 0) {
+      try {
+        await d.work();
+      } catch (e) {
+        log(`work tick error: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    tick++;
     await sleep(TICK_MS);
   }
 }

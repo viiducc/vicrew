@@ -1,5 +1,6 @@
 import type { Item } from "../adapters/tracker/types";
 import type { Pr } from "../adapters/vcs/types";
+import { bullet, capList, formatDate, groupBy, type Lang, shortId, shortRepo, truncate } from "./format";
 import type { Event } from "./state";
 
 export type ReportInput = {
@@ -33,7 +34,9 @@ export function pickNextItems(
     .slice(0, o.max);
 }
 
-type Lang = "vi" | "en";
+const MAX_ROWS = 8;
+const TITLE_MAX = 72;
+
 const T = {
   vi: {
     title: "Báo cáo hằng ngày",
@@ -42,6 +45,7 @@ const T = {
     blockers: "Vướng mắc",
     none: "Không có",
     noActivity: "Không có hoạt động",
+    more: (n: number) => `…và ${n} mục nữa`,
     unavailable: (s: string) => `(không lấy được dữ liệu: ${s})`,
     src: { merged: "PR đã merge", closed: "issue đã đóng", openPrs: "PR đang mở", next: "việc tiếp theo" },
     labels: {
@@ -51,6 +55,7 @@ const T = {
       openPrs: "PR đang mở",
       next: "Việc dự kiến",
     },
+    summary: (m: number, c: number, o: number) => `${m} PR đã merge · ${c} issue đã đóng · ${o} PR đang mở`,
   },
   en: {
     title: "Daily report",
@@ -59,6 +64,7 @@ const T = {
     blockers: "Blockers",
     none: "None",
     noActivity: "No activity",
+    more: (n: number) => `…and ${n} more`,
     unavailable: (s: string) => `(data unavailable: ${s})`,
     src: { merged: "merged PRs", closed: "closed issues", openPrs: "open PRs", next: "next items" },
     labels: {
@@ -68,52 +74,90 @@ const T = {
       openPrs: "Open PRs",
       next: "Planned",
     },
+    summary: (m: number, c: number, o: number) => `${m} PRs merged · ${c} issues closed · ${o} open PRs`,
   },
 } as const;
 
+const prLine = (p: Pr) => `#${p.number} ${truncate(p.title, TITLE_MAX)}${p.isDraft ? " (draft)" : ""}`;
+const prioLabel = (labels: string[]) => labels.find((l) => /^P[1-3]$/.test(l));
+
 export function renderReport(r: Report, lang: Lang): string {
   const t = T[lang];
-  const out: string[] = [`${t.title} ${r.date}`, ""];
+  const out: string[] = [];
 
-  const section = <X>(label: string, src: string, rows: X[] | null, fmt: (x: X) => string): string[] => {
+  const prSection = (label: string, src: string, rows: Pr[] | null): string[] => {
     if (rows === null) return [`${label}: ${t.unavailable(src)}`];
     if (rows.length === 0) return [];
-    return [`${label}:`, ...rows.map((x) => `- ${fmt(x)}`)];
+    const lines = [`${label} (${rows.length})`];
+    let budget = MAX_ROWS;
+    for (const [repo, ps] of groupBy(rows, (p) => shortRepo(p.repo))) {
+      const { shown } = capList(ps, Math.max(budget, 0));
+      budget -= shown.length;
+      lines.push(` ${repo} (${ps.length})`, ...shown.map((p) => bullet(prLine(p), 3)));
+      if (shown.length < ps.length) lines.push(`   ${t.more(ps.length - shown.length)}`);
+    }
+    return lines;
   };
 
-  out.push(`${t.yesterday}`);
+  const listSection = <X>(label: string, src: string, rows: X[] | null, fmt: (x: X) => string): string[] => {
+    if (rows === null) return [`${label}: ${t.unavailable(src)}`];
+    if (rows.length === 0) return [];
+    const { shown, more } = capList(rows, MAX_ROWS);
+    return [
+      `${label} (${rows.length})`,
+      ...shown.map((x) => bullet(fmt(x))),
+      ...(more ? [` ${t.more(more)}`] : []),
+    ];
+  };
+
+  const mergedN = r.yesterday.merged?.length ?? 0;
+  const closedN = r.yesterday.closed?.length ?? 0;
+  const openN = r.today.openPrs?.length ?? 0;
+  out.push(`📋 ${t.title} ${formatDate(r.date, lang)}`, t.summary(mergedN, closedN, openN), "");
+
+  out.push(`✅ ${t.yesterday}`);
   const y = [
-    ...section(t.labels.merged, t.src.merged, r.yesterday.merged, (p) => `${p.repo}#${p.number} ${p.title}`),
-    ...section(t.labels.closed, t.src.closed, r.yesterday.closed, (i) => `${i.id} ${i.title}`),
-    ...section(
+    ...prSection(t.labels.merged, t.src.merged, r.yesterday.merged),
+    ...listSection(
+      t.labels.closed,
+      t.src.closed,
+      r.yesterday.closed,
+      (i) => `${shortId(i.id)} ${truncate(i.title, TITLE_MAX)}`,
+    ),
+    ...listSection(
       t.labels.activity,
       "events",
       r.yesterday.events.length ? r.yesterday.events : [],
-      (e) => `${e.kind}${e.detail ? `: ${e.detail}` : ""}`,
+      (e) => `${e.kind}${e.detail ? `: ${truncate(e.detail, TITLE_MAX)}` : ""}`,
     ),
   ];
-  const yesterdayEmpty =
-    (r.yesterday.merged?.length ?? 0) === 0 &&
-    (r.yesterday.closed?.length ?? 0) === 0 &&
-    r.yesterday.events.length === 0;
   out.push(...y);
-  if (yesterdayEmpty && r.yesterday.merged !== null && r.yesterday.closed !== null) out.push(t.noActivity);
+  if (
+    mergedN === 0 &&
+    closedN === 0 &&
+    r.yesterday.events.length === 0 &&
+    r.yesterday.merged !== null &&
+    r.yesterday.closed !== null
+  )
+    out.push(` ${t.noActivity}`);
 
-  out.push("", t.today);
+  out.push("", `🚧 ${t.today}`);
   out.push(
-    ...section(t.labels.openPrs, t.src.openPrs, r.today.openPrs, (p) => `${p.repo}#${p.number} ${p.title}`),
-    ...section(t.labels.next, t.src.next, r.today.nextItems, (i) => `${i.id} ${i.title}`),
+    ...prSection(t.labels.openPrs, t.src.openPrs, r.today.openPrs),
+    ...listSection(t.labels.next, t.src.next, r.today.nextItems, (i) => {
+      const p = prioLabel(i.labels);
+      return `${shortId(i.id)} ${truncate(i.title, TITLE_MAX)}${p ? ` [${p}]` : ""}`;
+    }),
   );
   if (
-    (r.today.openPrs?.length ?? 0) === 0 &&
+    openN === 0 &&
     (r.today.nextItems?.length ?? 0) === 0 &&
     r.today.openPrs !== null &&
     r.today.nextItems !== null
-  ) {
-    out.push(t.none);
-  }
+  )
+    out.push(` ${t.none}`);
 
-  out.push("", t.blockers);
-  out.push(...(r.blockers.length ? r.blockers.map((b) => `- ${b}`) : [t.none]));
+  out.push("", `⚠️ ${t.blockers}`);
+  out.push(...(r.blockers.length ? r.blockers.map((b) => bullet(b)) : [` ${t.none}`]));
   return out.join("\n");
 }

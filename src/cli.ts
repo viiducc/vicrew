@@ -11,10 +11,13 @@ import { chooseVisual } from "./adapters/visual/choose";
 import { installOffice } from "./adapters/visual/office";
 import { runDoctor, runReport } from "./core/commands";
 import { compose } from "./core/compose";
+import { composeWork } from "./core/compose-work";
 import { loadProfile, loadSecrets } from "./core/config";
 import { acquireLock, releaseLock, runDaemon } from "./core/daemon";
 import { generateReport } from "./core/generate";
 import { isValidProfileName, profileDir } from "./core/paths";
+import { SAMPLES, TEMPLATE_NAMES } from "./core/templates";
+import { runWorkTick } from "./core/work";
 import { installLaunchd } from "./init/launchd";
 import { runSetup } from "./init/setup";
 import { runWizard } from "./init/wizard";
@@ -22,7 +25,7 @@ import { getMe, waitForChatId } from "./init/zalo-setup";
 import { bunRunner } from "./util/exec";
 
 const USAGE =
-  "usage: vicrew <setup|doctor|run|report|status|scan|office install> [--profile <name>] [--dry-run]";
+  "usage: vicrew <setup|doctor|run|report|work|status|scan|templates|office install> [--profile <name>] [--dry-run]";
 
 function officeInstall() {
   const home = homedir();
@@ -130,6 +133,14 @@ export async function main(argv: string[]): Promise<number> {
     return r.ok ? 0 : 1;
   }
 
+  if (cmd === "templates") {
+    const lang = opt("lang") === "en" ? "en" : "vi";
+    const only = rest.find((a) => !a.startsWith("--") && (TEMPLATE_NAMES as readonly string[]).includes(a));
+    for (const n of only ? [only as (typeof TEMPLATE_NAMES)[number]] : TEMPLATE_NAMES)
+      console.log(`── ${n} ──\n${SAMPLES[n](lang)}\n`);
+    return 0;
+  }
+
   if (cmd === "setup") return setupCommand();
 
   if (cmd === "scan") {
@@ -190,7 +201,7 @@ export async function main(argv: string[]): Promise<number> {
     return r.ok ? 0 : 1;
   }
 
-  if (cmd === "report" || cmd === "run" || cmd === "status") {
+  if (cmd === "report" || cmd === "run" || cmd === "status" || cmd === "work") {
     if (!existsSync(configPath)) {
       console.error(`No profile at ${configPath}. Run \`vicrew setup\` first.`);
       return 1;
@@ -215,6 +226,17 @@ export async function main(argv: string[]): Promise<number> {
       }
     }
     const c = compose(profile, secrets, dir);
+    if (cmd === "work") {
+      if (!profile.work.enabled) {
+        console.error(
+          `Work loop is off for profile "${name}". Set "work": { "enabled": true, "repoPaths": {...} } in ${configPath}.`,
+        );
+        return 0;
+      }
+      const visual = chooseVisual({ isTTY: Boolean(process.stdout.isTTY), env: process.env });
+      await runWorkTick(composeWork(profile, c, dir, visual, console.log));
+      return 0;
+    }
 
     if (cmd === "status") {
       console.log(`profile: ${profile.name}\nlast report: ${c.store.getKv("lastReportDate") ?? "never"}`);
@@ -237,6 +259,21 @@ export async function main(argv: string[]): Promise<number> {
       store: c.store,
       dir,
       visual: chooseVisual({ isTTY: Boolean(process.stdout.isTTY), env: process.env }),
+      ...(profile.work.enabled
+        ? {
+            work: () =>
+              runWorkTick(
+                composeWork(
+                  profile,
+                  c,
+                  dir,
+                  chooseVisual({ isTTY: Boolean(process.stdout.isTTY), env: process.env }),
+                  console.log,
+                ),
+              ),
+            workEveryTicks: Math.max(1, Math.round(profile.work.pollSeconds / 60)),
+          }
+        : {}),
       sendReport: async () => {
         const text = await generateReport({ profile, ...c }, Date.now());
         const r = await c.notifier.send(text);

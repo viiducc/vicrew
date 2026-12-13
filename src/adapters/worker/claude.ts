@@ -1,0 +1,85 @@
+import type { Runner } from "../../util/exec";
+import type { Worker, WorkInput, WorkResult } from "./types";
+
+const ALLOWED_TOOLS = [
+  "Read",
+  "Edit",
+  "Write",
+  "Glob",
+  "Grep",
+  "Bash(git add:*)",
+  "Bash(git commit:*)",
+  "Bash(git status:*)",
+  "Bash(git diff:*)",
+  "Bash(git log:*)",
+  "Bash(bun test:*)",
+  "Bash(bun run:*)",
+  "Bash(bun install:*)",
+  "Bash(npm test:*)",
+  "Bash(npm run:*)",
+  "Bash(npm install:*)",
+  "Bash(npm ci:*)",
+  "Bash(yarn test:*)",
+  "Bash(yarn run:*)",
+  "Bash(yarn install:*)",
+  "Bash(pnpm test:*)",
+  "Bash(pnpm run:*)",
+  "Bash(pnpm install:*)",
+].join(",");
+
+export function buildPrompt(
+  j: Pick<WorkInput, "id" | "title" | "url" | "notes" | "feedback" | "playbook">,
+): string {
+  return [
+    `You are a developer on an automated crew. Work on ticket #${j.id}: ${j.title}`,
+    `Ticket: ${j.url}`,
+    "Implement it in this git worktree, add or update tests, and commit your work with a clear message.",
+    ...(j.notes.length
+      ? ["", "Lessons from earlier work (follow them):", ...j.notes.map((n) => `- ${n}`)]
+      : []),
+    ...(j.playbook ? ["", "How to verify your work:", j.playbook] : []),
+    ...(j.feedback ? ["", "Fix this feedback from review or checks, then commit:", j.feedback] : []),
+    "",
+    "Rules: Do not push. Do not merge. Do not deploy. do not touch branches other than this one. Finish by summarizing what you changed and how you verified it.",
+  ].join("\n");
+}
+
+export function buildClaudeCommand(prompt: string): string[] {
+  return [
+    "claude",
+    "-p",
+    prompt,
+    "--permission-mode",
+    "acceptEdits",
+    "--allowedTools",
+    ALLOWED_TOOLS,
+    "--output-format",
+    "json",
+  ];
+}
+
+export class ClaudeWorker implements Worker {
+  constructor(
+    private run: Runner,
+    private timeoutMs = 30 * 60_000,
+  ) {}
+
+  async implement(j: WorkInput): Promise<WorkResult> {
+    const r = await this.run(buildClaudeCommand(buildPrompt(j)), {
+      cwd: j.worktree,
+      timeoutMs: this.timeoutMs,
+    });
+    if (r.code !== 0)
+      return { ok: false, summary: `claude failed: ${(r.stderr.trim() || `exit ${r.code}`).slice(0, 300)}` };
+    try {
+      const out = JSON.parse(r.stdout) as { result?: string };
+      return {
+        ok: true,
+        summary: (out.result ?? "").slice(0, 1500),
+        evidence: (out.result ?? "").slice(0, 600),
+      };
+    } catch {
+      return { ok: true, summary: r.stdout.slice(0, 1500) };
+    }
+  }
+}

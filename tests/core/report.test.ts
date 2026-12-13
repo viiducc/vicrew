@@ -65,3 +65,47 @@ test("blockers empty renders 'Không có'; non-empty lists them", () => {
   const vi = renderReport(buildReport({ ...base, blockers: ["API chậm"] }), "vi");
   expect(vi).toContain("API chậm");
 });
+
+test("daily report: summary line, owner stripped, grouped by repo, capped with a remainder", () => {
+  const pr = (n: number, repo = "acme/shop-web") => ({
+    repo,
+    number: n,
+    title: `title ${n}`,
+    url: `u${n}`,
+    state: "merged" as const,
+    isDraft: false,
+  });
+  const many = Array.from({ length: 12 }, (_, i) => pr(i + 1));
+  const text = renderReport(
+    buildReport({
+      ...base,
+      yesterday: { events: [], merged: [...many, pr(99, "acme/shop-api")], closed: [] },
+      today: { openPrs: [], nextItems: [] },
+    }),
+    "en",
+  );
+  expect(text).not.toContain("acme/");
+  expect(text).toContain("shop-web (12)");
+  expect(text).toContain("shop-api (1)");
+  expect(text).toContain("#1 title 1");
+  expect(text).toContain("and 4 more");
+  expect(text.split("\n")[1]).toMatch(/13 PRs merged/);
+});
+
+test("daily report: long titles are truncated and vi date reads dd/mm/yyyy", () => {
+  const long = "x".repeat(200);
+  const text = renderReport(
+    buildReport({
+      ...base,
+      yesterday: {
+        events: [],
+        merged: [{ repo: "o/r", number: 1, title: long, url: "u", state: "merged", isDraft: false }],
+        closed: [],
+      },
+    }),
+    "vi",
+  );
+  expect(text).toContain("13/12/2026");
+  expect(text).not.toContain(long);
+  expect(text).toContain("…");
+});

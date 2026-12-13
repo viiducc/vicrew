@@ -137,3 +137,12 @@ after tests and before opening an MR; a blocking or incomplete scan means fix fi
 CI mode generates a GitHub Actions workflow with only the chosen tools, written on request and never committed
 automatically. Findings are normalized to one shape and never carry secret values. A missing or crashed tool is
 "incomplete", not a pass. Delivered now: `vicrew scan` and `--ci-init`; the work-loop hook comes with P2.
+
+## Delivered in the P2 pass (status)
+Command guard with wrapper and `git -C` normalization; review-verdict classifier (marker + configurable patterns,
+stale-verdict detection); pure `decide()` work-loop policy; cheap read-only watcher (fingerprint of ticket and MR
+updates, no model calls while idle); orchestrator `runWorkTick` (claim, worktree, implement, checks run by the
+crew, scan, MR, wait, fix rounds, escalate, complete, lesson); `ClaudeWorker` with a narrow tool allowlist;
+markdown + FTS5 knowledge store; Herdr role states (planner, coder, tester, reviewer). Off by default; verified with
+fakes. Not yet verified against a live repo or a live `claude -p` run. Open items: daemon inside Herdr (P3),
+idle-work activities, grapheme-safe message splitting, profile-timezone daily cap.

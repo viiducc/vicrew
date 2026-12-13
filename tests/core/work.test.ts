@@ -1,0 +1,230 @@
+import { expect, test } from "bun:test";
+import type { Notifier } from "../../src/adapters/notify/types";
+import type { Comment } from "../../src/adapters/review/classify";
+import type { Item } from "../../src/adapters/tracker/types";
+import type { AgentState, Visual } from "../../src/adapters/visual/types";
+import { ProfileSchema } from "../../src/core/config";
+import { Store } from "../../src/core/state";
+import { guardedRunner, type PrInfo, runWorkTick, type Worker } from "../../src/core/work";
+import type { Runner } from "../../src/util/exec";
+
+const profile = ProfileSchema.parse({
+  name: "t",
+  tracker: { type: "github", repo: "o/tickets", claimLabel: "crew-doing", doneLabel: "done" },
+  vcs: { type: "github", repos: ["o/web"], integrationBranch: "develop" },
+  work: {
+    enabled: true,
+    repoPaths: { "o/web": "/code/web" },
+    checks: ["bun test"],
+    review: { marker: "<!-- rb -->" },
+  },
+});
+
+const item = (n: number, labels: string[] = ["P1"]): Item => ({
+  id: `o/tickets#${n}`,
+  title: `ticket ${n}`,
+  url: `u${n}`,
+  labels,
+  updatedAt: "2026-01-01",
+});
+
+function rig(
+  o: {
+    items?: Item[];
+    pr?: PrInfo;
+    comments?: Comment[];
+    checksOk?: boolean;
+    scan?: "pass" | "fail" | "incomplete" | "off";
+    wake?: boolean;
+  } = {},
+) {
+  const store = new Store(":memory:");
+  const cmds: string[] = [];
+  const sent: string[] = [];
+  const states: string[] = [];
+  const calls = { listOpen: 0, implement: 0, feedback: [] as (string | undefined)[], signals: 0 };
+  const runner: Runner = async (cmd) => {
+    cmds.push(cmd.join(" "));
+    const isCheck = cmd[0] === "bun" && cmd[1] === "test";
+    return { code: isCheck && o.checksOk === false ? 1 : 0, stdout: "", stderr: "" };
+  };
+  const notifier: Notifier = { send: async (t) => (sent.push(t), { ok: true }) };
+  const visual: Visual = { setState: (r: string, s: AgentState) => void states.push(`${r}:${s}`) };
+  const worker: Worker = {
+    implement: async (j) => (
+      calls.implement++, calls.feedback.push(j.feedback), { ok: true, summary: "did it", evidence: "ev" }
+    ),
+  };
+  const knowledge: { notes: unknown[] } = { notes: [] };
+  const deps = {
+    profile,
+    store,
+    runner,
+    notifier,
+    visual,
+    worker,
+    tracker: { listOpen: async () => (calls.listOpen++, o.items ?? []), listClosedSince: async () => [] },
+    prs: { find: async () => o.pr, comments: async () => o.comments ?? [] },
+    scan: async () => ({
+      status: o.scan ?? "off",
+      text: o.scan === "fail" ? "1 high finding" : o.scan === "incomplete" ? "trivy NOT INSTALLED" : "",
+    }),
+    signals: async () => (
+      calls.signals++, { tickets: [{ id: o.wake === false ? 1 : Math.random(), updatedAt: "x" }], prs: [] }
+    ),
+    knowledge: { add: (n: unknown) => (knowledge.notes.push(n), "p") },
+    now: () => Date.UTC(2026, 11, 13),
+    log: () => {},
+  };
+  return { deps, store, cmds, sent, states, calls, knowledge };
+}
+
+test("idle with no change: no model call, no ticket listing, no messages", async () => {
+  const r = rig({ wake: false });
+  await runWorkTick(r.deps);
+  await runWorkTick(r.deps);
+  expect(r.calls.implement).toBe(0);
+  expect(r.calls.listOpen).toBe(1); // the first look, after which it sleeps
+  r.calls.listOpen = 0;
+  await runWorkTick(r.deps);
+  expect(r.calls.listOpen).toBe(0);
+  expect(r.sent).toEqual([]);
+});
+
+test("new ticket: claim, branch from the integration branch, implement, run checks, open an MR into it", async () => {
+  const r = rig({ items: [item(51), item(52, ["P3"])] });
+  await runWorkTick(r.deps);
+  expect(r.calls.implement).toBe(1);
+  const all = r.cmds.join("\n");
+  expect(all).toContain("gh issue edit 51 --repo o/tickets --add-label crew-doing");
+  expect(all).toMatch(/git -C \/code\/web worktree add .* -b bot\/51-/);
+  expect(all).toContain("bun test");
+  expect(all).toMatch(/git push -u origin bot\/51-/);
+  expect(all).toMatch(/gh pr create --repo o\/web --base develop --head bot\/51-/);
+  expect(r.sent.some((s) => s.includes("MR"))).toBe(true);
+  expect(r.sent.some((s) => s.includes("#51"))).toBe(true);
+  expect(r.states).toContain("coder:working");
+});
+
+test("nothing the tick runs is ever a merge or a push to a protected branch", async () => {
+  const r = rig({ items: [item(51)] });
+  await runWorkTick(r.deps);
+  for (const c of r.cmds) {
+    expect(c).not.toMatch(/pr merge/);
+    expect(c).not.toMatch(/push .*\b(develop|main|master|staging)\b/);
+  }
+});
+
+test("failing project checks keep the MR from opening and retry, then escalate after repeated failure", async () => {
+  const r = rig({ items: [item(51)], checksOk: false });
+  await runWorkTick(r.deps);
+  expect(r.cmds.some((c) => c.startsWith("gh pr create"))).toBe(false);
+  expect(r.calls.implement).toBeGreaterThanOrEqual(2);
+  expect(r.sent.some((s) => /bloc|vướng/i.test(s))).toBe(true);
+});
+
+test("a failing security scan sends the worker back to fix before any MR is opened", async () => {
+  const r = rig({ items: [item(51)], scan: "fail" });
+  await runWorkTick(r.deps);
+  expect(r.cmds.some((c) => c.startsWith("gh pr create"))).toBe(false);
+  expect(r.calls.feedback.some((f) => f?.includes("1 high finding"))).toBe(true);
+});
+
+const open = (over: Partial<PrInfo> = {}): PrInfo => ({
+  number: 9,
+  state: "open",
+  mergeable: "MERGEABLE",
+  isDraft: false,
+  url: "https://x/9",
+  headCommittedAt: "2026-01-01T00:00:00Z",
+  ...over,
+});
+const verdict = (t: string): Comment => ({ body: `<!-- rb -->\n${t}`, createdAt: "2026-01-02T00:00:00Z" });
+const seedJob = (store: Store, extra: Record<string, unknown> = {}) =>
+  store.setKv(
+    "work:job",
+    JSON.stringify({
+      id: "51",
+      title: "ticket 51",
+      url: "u51",
+      repo: "o/web",
+      branch: "bot/51-x",
+      worktree: "/wt/51",
+      testsOk: true,
+      scan: "off",
+      fixRounds: 0,
+      attempts: 1,
+      secFixes: 0,
+      phase: "awaiting-review",
+      ...extra,
+    }),
+  );
+
+test("blocked review: the worker gets the reviewer's words, the fix is pushed, the round counts", async () => {
+  const r = rig({ pr: open(), comments: [verdict("BLOCK MERGE: missing validation")] });
+  seedJob(r.store);
+  await runWorkTick(r.deps);
+  expect(r.calls.feedback[0]).toContain("missing validation");
+  expect(r.cmds.some((c) => /git -C \/wt\/51 push|git push/.test(c) && c.includes("bot/51-x"))).toBe(true);
+  expect(JSON.parse(r.store.getKv("work:job") ?? "{}").fixRounds).toBe(1);
+});
+
+test("a review that passed means wait for the owner: no action, no spam", async () => {
+  const r = rig({ pr: open(), comments: [verdict("APPROVED")] });
+  seedJob(r.store);
+  await runWorkTick(r.deps);
+  await runWorkTick(r.deps);
+  expect(r.calls.implement).toBe(0);
+  expect(r.cmds.filter((c) => c.startsWith("gh pr merge"))).toEqual([]);
+});
+
+test("merged: label done, tell the owner, write a lesson, free the slot", async () => {
+  const r = rig({ pr: open({ state: "merged" }), comments: [verdict("APPROVED")] });
+  seedJob(r.store);
+  await runWorkTick(r.deps);
+  expect(r.cmds.join("\n")).toContain("gh issue edit 51 --repo o/tickets --add-label done");
+  expect(r.sent.some((s) => s.includes("#51"))).toBe(true);
+  expect(r.knowledge.notes).toHaveLength(1);
+  expect(r.store.getKv("work:job")).toBeFalsy();
+});
+
+test("needs-human: tell the owner once, drop the job, and do not re-pick that ticket", async () => {
+  const r = rig({ pr: open(), comments: [verdict("APPROVED — needs a human to merge")], items: [item(51)] });
+  seedJob(r.store);
+  await runWorkTick(r.deps);
+  expect(r.sent.some((s) => s.includes("#51"))).toBe(true);
+  expect(r.store.getKv("work:job")).toBeFalsy();
+  await runWorkTick(r.deps);
+  expect(r.calls.implement).toBe(0);
+});
+
+test("a failed poll does not crash the tick or change anything", async () => {
+  const r = rig();
+  r.deps.signals = async () => {
+    throw new Error("gh down");
+  };
+  await expect(runWorkTick(r.deps)).resolves.toBeUndefined();
+  expect(r.calls.implement).toBe(0);
+});
+
+test("guardedRunner refuses a denied command without running it and records the attempt", async () => {
+  const store = new Store(":memory:");
+  const ran: string[][] = [];
+  const g = guardedRunner(
+    async (c) => (ran.push(c), { code: 0, stdout: "", stderr: "" }),
+    { integrationBranch: "develop" },
+    store,
+    () => 1,
+  );
+  await expect(g(["gh", "pr", "merge", "1"])).rejects.toThrow(/no-merge/);
+  expect(ran).toEqual([]);
+  expect(store.eventsBetween(0, 10).some((e) => e.kind === "guard_denied")).toBe(true);
+});
+
+test("an incomplete security scan (a tool is missing) escalates at once: the worker cannot install tools", async () => {
+  const r = rig({ items: [item(51)], scan: "incomplete" });
+  await runWorkTick(r.deps);
+  expect(r.calls.implement).toBe(1);
+  expect(r.cmds.some((c) => c.startsWith("gh pr create"))).toBe(false);
+  expect(r.sent.some((t) => t.includes("trivy NOT INSTALLED"))).toBe(true);
+});
