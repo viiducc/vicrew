@@ -2,6 +2,8 @@
 import { cpSync, existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { ZaloNotifier } from "./adapters/notify/zalo";
 import { chooseVisual } from "./adapters/visual/choose";
 import { installOffice } from "./adapters/visual/office";
 import { runDoctor, runReport } from "./core/commands";
@@ -10,9 +12,81 @@ import { loadProfile, loadSecrets } from "./core/config";
 import { acquireLock, runDaemon } from "./core/daemon";
 import { generateReport } from "./core/generate";
 import { profileDir } from "./core/paths";
+import { installLaunchd } from "./init/launchd";
+import { runSetup } from "./init/setup";
+import { runWizard } from "./init/wizard";
+import { getMe, waitForChatId } from "./init/zalo-setup";
 import { bunRunner } from "./util/exec";
 
 const USAGE = "usage: vicrew <setup|doctor|run|report|status|office install> [--profile <name>] [--dry-run]";
+
+function officeInstall() {
+  const home = homedir();
+  return installOffice({
+    runner: bunRunner,
+    home,
+    appHome: process.env.HERDR_APP_HOME ?? join(home, ".config", "herdr-app"),
+    vendorDir: join(home, ".vicrew", "vendor"),
+    fs: {
+      exists: existsSync,
+      mkdirp: (p) => void mkdirSync(p, { recursive: true }),
+      copy: (from, to) => cpSync(from, to, { recursive: true }),
+    },
+  });
+}
+
+async function setupCommand(): Promise<number> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  // EOF on stdin (closed pipe, Ctrl-D) counts as an empty answer instead of hanging forever.
+  const ask = (q: string) =>
+    new Promise<string>((resolve) => {
+      rl.once("close", () => resolve(""));
+      rl.question(q).then(resolve, () => resolve(""));
+    });
+  const io = { ask, say: (s: string) => console.log(s) };
+  let profileName = "default";
+  let dir = "";
+  try {
+    const r = await runSetup(io, {
+      wizard: async () => {
+        const w = await runWizard(io, {
+          env: process.env,
+          zalo: { getMe: (t) => getMe(t), waitForChatId: (t) => waitForChatId(t) },
+          makeNotifier: (token, chatId) => new ZaloNotifier({ token, chatId }),
+          installLaunchd: async (name) => {
+            profileName = name;
+            const res = await installLaunchd({
+              label: `dev.vicrew.${name}`,
+              bunPath: process.execPath,
+              cliPath: join(import.meta.dir, "cli.ts"),
+              profile: name,
+              home: homedir(),
+              logDir: join(profileDir(name), "logs"),
+              runner: bunRunner,
+            });
+            if (!res.ok) io.say(`Could not start the background service: ${res.error}`);
+          },
+        });
+        if (w.dir) dir = w.dir;
+        return w;
+      },
+      doctor: () =>
+        runDoctor({
+          configPath: join(dir, "vicrew.config.json"),
+          secretsPath: join(dir, "secrets.env"),
+          dir,
+          runner: bunRunner,
+          fetch,
+        }),
+      herdrPresent: () => existsSync(process.env.HERDR_APP_HOME ?? join(homedir(), ".config", "herdr-app")),
+      office: officeInstall,
+    });
+    void profileName;
+    return r.ok ? 0 : 1;
+  } finally {
+    rl.close();
+  }
+}
 
 export async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
@@ -36,21 +110,12 @@ export async function main(argv: string[]): Promise<number> {
       console.error("usage: vicrew office install");
       return 1;
     }
-    const home = homedir();
-    const r = await installOffice({
-      runner: bunRunner,
-      home,
-      appHome: process.env.HERDR_APP_HOME ?? join(home, ".config", "herdr-app"),
-      vendorDir: join(home, ".vicrew", "vendor"),
-      fs: {
-        exists: existsSync,
-        mkdirp: (p) => void mkdirSync(p, { recursive: true }),
-        copy: (from, to) => cpSync(from, to, { recursive: true }),
-      },
-    });
+    const r = await officeInstall();
     console.log(r.message);
     return r.ok ? 0 : 1;
   }
+
+  if (cmd === "setup") return setupCommand();
 
   if (cmd === "doctor") {
     const r = await runDoctor({ configPath, secretsPath, dir, runner: bunRunner, fetch });

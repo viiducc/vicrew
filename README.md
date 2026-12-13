@@ -10,7 +10,7 @@ work live in [Herdr](https://herdr.dev) as an office of little agents.
 
 <p align="center"><sub>Eleven agents in <a href="https://herdr.dev">Herdr</a> using the <a href="https://github.com/michaellandi/herdr-office-layout">herdr-office-layout</a> (MIT) by michaellandi. Each agent reports <code>working / blocked / done</code> through Herdr's OSC 7501 status protocol, the same mechanism vicrew will use. Demo agents are scripted.</sub></p>
 
-> Status: design + plan stage. Nothing is built yet. See `docs/superpowers/`.
+> Status: **P0+P1 built** — config, Zalo notifier, daily report at your chosen time, guided `vicrew setup`, launchd service, one-command installer, Herdr status + office installer. **Next (P2):** the autonomous work loop, command guard, and event-driven wake-up. See `docs/superpowers/`.
 
 ## What it does
 - **Daily report** at a set time (default 07:00): yesterday / today / blockers, sent to Zalo.
