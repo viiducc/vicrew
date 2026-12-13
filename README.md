@@ -6,6 +6,10 @@ An autonomous AI dev crew. It picks up tickets, ships merge requests, reacts to 
 review on its own, learns from every task, and reports to you on chat. You watch the whole crew
 work live in [Herdr](https://herdr.dev) as an office of little agents.
 
+<p align="center"><img src="docs/media/vicrew-crew.gif" width="760" alt="Herdr Office showing 11 vicrew agents: working at desks, needing approval, resting on the sofa"></p>
+
+<p align="center"><sub>Eleven agents in <a href="https://herdr.dev">Herdr</a> using the <a href="https://github.com/michaellandi/herdr-office-layout">herdr-office-layout</a> (MIT) by michaellandi. Each agent reports <code>working / blocked / done</code> through Herdr's OSC 7501 status protocol, the same mechanism vicrew will use. Demo agents are scripted.</sub></p>
+
 > Status: design + plan stage. Nothing is built yet. See `docs/superpowers/`.
 
 ## What it does
