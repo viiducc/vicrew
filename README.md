@@ -70,6 +70,14 @@ bun run src/cli.ts setup
 - Secret values are never copied into reports, logs or Zalo messages (gitleaks runs with `--redact`).
 - The generated workflow never overwrites an existing file and is not committed for you. It uses `:latest` images: pin the tags you trust.
 
+## Secrets
+- Secrets live only in `~/.vicrew/<profile>/secrets.env` (created with mode `600`, outside any repo). Keys: `ZALO_BOT_TOKEN`, `ZALO_CHAT_ID`.
+- `vicrew setup` asks for the Zalo Bot Token once, checks it with Zalo, and writes it only to that file. It is never put in the config, the launchd plist, git, or logs.
+- Errors and `vicrew doctor` redact the token (it travels in the Zalo URL path) and list missing keys by name, never values.
+- `secrets.env` and `.vicrew/` are git-ignored here. Never paste a token into an issue, MR or chat; if one leaks, revoke it in Zalo Bot Creator and rerun `vicrew setup`.
+- Rotate a token by editing `secrets.env` (or rerun `vicrew setup` and choose to redo the profile).
+- The security scan (above) also looks for secrets committed to your code repos, and never prints their values.
+
 ## Safety
 Agents may push `bot/*` branches and open MRs into the integration branch. They may never merge,
 push protected branches, or deploy. Rules ship with defaults and are enforced by a command guard.
