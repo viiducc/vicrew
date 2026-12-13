@@ -55,5 +55,22 @@
     "maxPerTick": 3,
     "maxPerDay": 20,
     "autoMergeRepos": []
+  },
+  "verify": {
+    "enabled": false,
+    "runs": [
+      {
+        "name": "ui",
+        "command": "npx playwright test e2e",
+        "timeoutSec": 900
+      }
+    ],
+    "evidenceDir": "vicrew-evidence",
+    "compare": {
+      "reference": "node qa/reference-values.js",
+      "actual": "node qa/our-values.js",
+      "tolerance": 0,
+      "relativeTolerance": 0
+    }
   }
 }

@@ -52,3 +52,15 @@ test("merged completes the ticket; closed without merge escalates", () => {
     decide({ pr: { ...open, state: "closed" }, review: "none", fixRounds: 0, testsOk: true }, o),
   ).toMatchObject({ do: "escalate" });
 });
+
+test("a failed verification (UI/QA evidence) sends the worker back before any MR is opened", () => {
+  expect(decide({ review: "none", fixRounds: 0, testsOk: true, scan: "pass", verify: "fail" }, o)).toEqual({
+    do: "fix-verification",
+  });
+  expect(decide({ review: "none", fixRounds: 0, testsOk: true, scan: "pass", verify: "pass" }, o)).toEqual({
+    do: "open-mr",
+  });
+  expect(decide({ review: "none", fixRounds: 0, testsOk: true, scan: "pass", verify: "off" }, o)).toEqual({
+    do: "open-mr",
+  });
+});

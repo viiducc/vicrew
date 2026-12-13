@@ -12,6 +12,7 @@ import { type Action, decide } from "./loop";
 import { pickNextItems } from "./report";
 import type { Store } from "./state";
 import { renderMrOpened, renderReviewResult, renderTicketUpdate } from "./templates";
+import { runVerify } from "./verify";
 import { checkWake, type Signals } from "./watch";
 
 export type { PrInfo, Worker };
@@ -27,6 +28,7 @@ export type WorkDeps = {
   tracker: Tracker;
   prs: PrSource;
   scan: (dir: string) => Promise<ScanOutcome>;
+  evidenceRoot?: string;
   signals: () => Promise<Signals>;
   knowledge?: {
     add: (n: {
@@ -52,6 +54,9 @@ type Job = {
   testsOk?: boolean;
   scan: ScanOutcome["status"];
   scanText?: string;
+  verify?: "pass" | "fail" | "off";
+  verifyText?: string;
+  verFixes?: number;
   fixRounds: number;
   attempts: number;
   secFixes: number;
@@ -162,6 +167,16 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
       const s = await d.scan(j.worktree);
       j.scan = s.status;
       j.scanText = s.text;
+      if (j.scan === "pass" || j.scan === "off") {
+        const v = await runVerify({
+          run,
+          cwd: j.worktree,
+          cfg: p.verify,
+          ...(d.evidenceRoot ? { evidenceTo: join(d.evidenceRoot, j.id) } : {}),
+        });
+        j.verify = v.status;
+        j.verifyText = v.text;
+      }
     }
     state("tester", "idle");
     saveJob(j);
@@ -209,6 +224,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
           fixRounds: j.fixRounds,
           ...(j.testsOk !== undefined ? { testsOk: j.testsOk } : {}),
           scan: j.scan,
+          ...(j.verify ? { verify: j.verify } : {}),
         },
         { maxFixRounds: w.maxFixRounds },
       );
@@ -236,10 +252,25 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
             );
           await implement(j, `Security scan findings to fix:\n${j.scanText ?? ""}`);
           break;
+        case "fix-verification":
+          j.verFixes = (j.verFixes ?? 0) + 1;
+          if (j.verFixes > 2)
+            return escalate(
+              j,
+              "blocked",
+              lang === "vi"
+                ? "kiểm tra giao diện/QA vẫn lỗi sau 2 lần sửa"
+                : "UI/QA verification still failing after 2 fixes",
+            );
+          await implement(
+            j,
+            `Verification failed. Fix the behavior (not the test) and keep the evidence honest:\n${j.verifyText ?? ""}`,
+          );
+          break;
         case "open-mr": {
           state("coder", "working", `MR #${j.id}`);
           await run(["git", "push", "-u", "origin", j.branch], { cwd: j.worktree, timeoutMs: 120_000 });
-          const body = `Ticket: ${j.url}\n\n${j.summary ?? ""}\n\nChecks: ${w.checks.length ? "passed" : "none configured"} · Security scan: ${j.scan}`;
+          const body = `Ticket: ${j.url}\n\n${j.summary ?? ""}\n\nChecks: ${w.checks.length ? "passed" : "none configured"} · Security scan: ${j.scan}${j.verify && j.verify !== "off" ? `\n\n${j.verifyText ?? ""}` : ""}`;
           const r = await run(
             [
               "gh",
@@ -266,7 +297,15 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
           saveJob(j);
           await say(
             renderMrOpened(
-              { repo: j.repo, number, title: j.title, url, ticket: `#${j.id}`, scan: j.scan },
+              {
+                repo: j.repo,
+                number,
+                title: j.title,
+                url,
+                ticket: `#${j.id}`,
+                scan: j.scan,
+                ...(j.verify ? { verify: j.verify } : {}),
+              },
               lang,
             ),
           );

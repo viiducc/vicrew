@@ -37,6 +37,7 @@ export function composeWork(
     worker: new ClaudeWorker(runner),
     tracker: c.tracker,
     prs: new GithubPrSource(runner),
+    evidenceRoot: join(dir, "evidence"),
     scan: async (target) => {
       if (!scanOn) return { status: "off", text: "" };
       const s = await runScan({ runner, dir: target, tools: sec.tools, failOn: sec.failOn });

@@ -93,3 +93,27 @@ test("automation must be scoped explicitly: enabling without repos, or naming un
   expect(c.reviewer.maxPerDay).toBe(20);
   expect(c.work.maxJobsPerDay).toBe(3);
 });
+
+test("verify section: off by default; enabling it needs at least one run or a comparison", () => {
+  const p = join(tmp(), "v1.json");
+  writeFileSync(p, JSON.stringify(minimal));
+  expect(loadProfile(p).verify).toMatchObject({ enabled: false, runs: [], evidenceDir: "vicrew-evidence" });
+  const bad = join(tmp(), "v2.json");
+  writeFileSync(bad, JSON.stringify({ ...minimal, verify: { enabled: true } }));
+  expect(() => loadProfile(bad)).toThrow(/verify/);
+  const ok = join(tmp(), "v3.json");
+  writeFileSync(
+    ok,
+    JSON.stringify({
+      ...minimal,
+      verify: {
+        enabled: true,
+        runs: [{ name: "ui", command: "npx playwright test" }],
+        compare: { reference: "node ref.js", actual: "node act.js" },
+      },
+    }),
+  );
+  const v = loadProfile(ok).verify;
+  expect(v.runs[0]?.timeoutSec).toBe(900);
+  expect(v.compare?.tolerance).toBe(0);
+});

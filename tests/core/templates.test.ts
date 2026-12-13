@@ -64,3 +64,14 @@ test("build status and ticket update cover each state", () => {
   );
   expect(new Set(ts).size).toBe(3);
 });
+
+test("MR opened shows the QA result when verification ran", () => {
+  const t = renderMrOpened(
+    { repo: "o/a", number: 1, title: "t", url: "u", scan: "pass", verify: "pass" },
+    "en",
+  );
+  expect(t).toContain("QA: passed");
+  expect(
+    renderMrOpened({ repo: "o/a", number: 1, title: "t", url: "u", scan: "pass", verify: "off" }, "en"),
+  ).not.toContain("QA:");
+});

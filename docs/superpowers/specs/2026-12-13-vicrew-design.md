@@ -153,3 +153,9 @@ idle-work activities, grapheme-safe message splitting, profile-timezone daily ca
   Backlog is protected (`reviewer.since`), per-pass and per-day limits exist, tickets need a label unless `any` is typed.
 - The reviewer has exactly two verdicts, pass or block merge, and always reviews the whole change (chunked), however big.
   Conflicts block. If the model is unavailable no verdict is invented; the owner is alerted.
+
+## QA / verification stage
+Between project checks + security scan and opening an MR: `verify.runs` (commands run in the worktree), optional
+`verify.compare` (reference vs ours as JSON, tolerance-based), evidence copied out of the worktree with a `report.md`.
+Fail blocks the MR and feeds the failure back to the worker (2 fixes, then escalate). Off means off, never pass.
+The framework is generic; project-specific browser scripts live in the project's repo or profile.

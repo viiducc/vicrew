@@ -56,6 +56,29 @@ Authority is enforced in code (`src/core/guard.ts`) on every command the loop it
 
 Run one tick by hand with `vicrew work`. Lessons land in `~/.vicrew/<profile>/knowledge/` as markdown (Situation, Lesson, Evidence) with a rebuildable SQLite FTS5 index, and are searched before each new task. They stay local until you decide otherwise.
 
+## QA and verification with evidence (off by default)
+Before an MR is opened, the work loop can **verify the change for real** instead of trusting the model. It is a generic framework: you supply the commands, vicrew runs them, keeps the evidence and enforces the result.
+
+```jsonc
+"verify": {
+  "enabled": true,
+  "runs": [{ "name": "ui", "command": "npx playwright test e2e", "timeoutSec": 900 }],
+  "evidenceDir": "vicrew-evidence",   // screenshots, traces, reports your tests write here (inside the worktree)
+  "compare": {                         // optional: match a reference product
+    "reference": "node qa/reference-values.js",  // prints JSON read from the reference app
+    "actual": "node qa/our-values.js",           // prints the same JSON read from ours
+    "tolerance": 0, "relativeTolerance": 0
+  }
+}
+```
+
+- **Runs** execute in the worktree with a timeout; every run reports, and one failure fails the stage.
+- **Compare**: every key the reference shows must match ours (numbers within `tolerance` or `relativeTolerance`, strings compared trimmed, nested JSON flattened). Unreadable output or a crashing side **fails**: it never passes silently.
+- **Evidence** (up to 50 files from `evidenceDir`) plus a `report.md` are copied to `~/.vicrew/<profile>/evidence/<ticket>/`, and the result table goes into the MR description and the Zalo message (`QA: passed`).
+- A failing verification sends the worker back with the failure text (max 2 fixes, then the ticket is handed to you); no MR is opened until it passes. Verification runs only after the project checks and security scan pass.
+- With no runs and no comparison the stage is **off**, never a pass. `vicrew setup` asks for this (step 6, only when the work loop is on).
+- vicrew does not ship browser tests or know your reference product: you write the Playwright (or other) scripts. Their commands run under the same command guard as everything else.
+
 ## Reviewer bot (off by default)
 Turn it on in `vicrew setup` (step 6) or with `"reviewer": { "enabled": true, "repos": [...] }`. When an MR appears, or gets a new commit, the reviewer reads the **whole** diff (large diffs are split into chunks and every chunk is reviewed), asks `claude -p` for findings, and posts one comment: a marker, a headline and the findings by severity. There are exactly two verdicts, and **code decides them, not the model**:
 

@@ -35,18 +35,23 @@ function rig(
     pr?: PrInfo;
     comments?: Comment[];
     checksOk?: boolean;
+    verifyFail?: boolean;
     scan?: "pass" | "fail" | "incomplete" | "off";
     wake?: boolean;
   } = {},
 ) {
   const store = new Store(":memory:");
   const cmds: string[] = [];
+  const cmdsRaw: string[][] = [];
   const sent: string[] = [];
   const states: string[] = [];
   const calls = { listOpen: 0, implement: 0, feedback: [] as (string | undefined)[], signals: 0 };
   const runner: Runner = async (cmd) => {
     cmds.push(cmd.join(" "));
+    cmdsRaw.push(cmd);
     const isCheck = cmd[0] === "bun" && cmd[1] === "test";
+    if (cmd[0] === "bunx")
+      return { code: o.verifyFail ? 1 : 0, stdout: "", stderr: o.verifyFail ? "cart total mismatch" : "" };
     return { code: isCheck && o.checksOk === false ? 1 : 0, stdout: "", stderr: "" };
   };
   const notifier: Notifier = { send: async (t) => (sent.push(t), { ok: true }) };
@@ -77,7 +82,7 @@ function rig(
     now: () => Date.UTC(2026, 11, 13),
     log: () => {},
   };
-  return { deps, store, cmds, sent, states, calls, knowledge };
+  return { deps, store, cmds, cmdsRaw, sent, states, calls, knowledge };
 }
 
 test("idle with no change: no model call, no ticket listing, no messages", async () => {
@@ -263,4 +268,32 @@ test("limits: at most maxJobsPerDay tickets are started per day", async () => {
     await runWorkTick(r.deps);
   }
   expect(r.cmds.filter((c) => c.includes("worktree")).length).toBe(2);
+});
+
+const withVerify = (r: ReturnType<typeof rig>) => {
+  r.deps.profile = ProfileSchema.parse({
+    ...profile,
+    verify: { enabled: true, runs: [{ name: "ui", command: "bunx playwright test e2e" }] },
+  });
+};
+
+test("QA: a failing verification sends the worker back with the evidence and never opens the MR; repeated failure escalates", async () => {
+  const r = rig({ items: [item(51)], verifyFail: true });
+  withVerify(r);
+  await runWorkTick(r.deps);
+  expect(r.cmds.some((c) => c.startsWith("gh pr create"))).toBe(false);
+  expect(r.calls.feedback.some((f) => f?.includes("Verification") && f.includes("cart total mismatch"))).toBe(
+    true,
+  );
+  expect(r.sent.some((t) => /vướng|blocked/i.test(t))).toBe(true);
+});
+
+test("QA: a passing verification is attached to the MR description", async () => {
+  const r = rig({ items: [item(51)] });
+  withVerify(r);
+  await runWorkTick(r.deps);
+  const create = r.cmdsRaw.find((c) => c[0] === "gh" && c[1] === "pr" && c[2] === "create");
+  const body = create?.[create.indexOf("--body") + 1] ?? "";
+  expect(body).toContain("Verification: PASS");
+  expect(body).toContain("ui");
 });

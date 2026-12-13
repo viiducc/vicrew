@@ -235,6 +235,7 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
   io.say(SCOPE_GUIDE);
   let reviewer: Record<string, unknown> | undefined;
   let work: Record<string, unknown> | undefined;
+  let verifyCfg: Record<string, unknown> | undefined;
   const summary: string[] = [];
 
   if (yes(await io.ask("Enable the automatic MR reviewer? [y/N]: "))) {
@@ -320,6 +321,29 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
       (v) => /^[1-9]\d*$/.test(v),
       "Type a positive number.",
     );
+    io.say(
+      "QA / verification: before opening an MR the crew can run your UI or end-to-end tests (for example Playwright), keep the screenshots and reports as evidence, and compare results with a reference product. A failing run blocks the MR and sends the work back.",
+    );
+    const qaCmd = (
+      await io.ask("Verification command, e.g. npx playwright test e2e (blank for none): ")
+    ).trim();
+    let compareCfg: { reference: string; actual: string } | undefined;
+    if (yes(await io.ask("Compare results with a reference product? [y/N]: "))) {
+      io.say(
+        "  Give two commands that each print the same JSON (for example numbers read from the reference app and from yours).",
+      );
+      const reference = (await io.ask("Command that prints the reference values as JSON: ")).trim();
+      const actual = (await io.ask("Command that prints our values as JSON: ")).trim();
+      if (reference && actual) compareCfg = { reference, actual };
+    }
+    if (qaCmd || compareCfg) {
+      verifyCfg = {
+        enabled: true,
+        runs: qaCmd ? [{ name: "qa", command: qaCmd, timeoutSec: 900 }] : [],
+        evidenceDir: "vicrew-evidence",
+        ...(compareCfg ? { compare: compareCfg } : {}),
+      };
+    }
     if (wRepos && label && maxJobs && Object.keys(paths).length === wRepos.length) {
       work = {
         enabled: true,
@@ -332,6 +356,10 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
       summary.push(
         `Work loop: ${label === "any" ? "EVERY open ticket (P1 first)" : `tickets labelled "${label}"`}, in ${wRepos.join(", ")}, at most ${maxJobs} per day, one at a time. Opens MRs only; never merges.`,
       );
+      if (verifyCfg)
+        summary.push(
+          "QA: the verification must pass (evidence is kept under ~/.vicrew/<profile>/evidence) before an MR is opened.",
+        );
     }
   }
 
@@ -340,6 +368,7 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
     if (!yes(await io.ask("Apply this? [y/N]: "))) {
       reviewer = undefined;
       work = undefined;
+      verifyCfg = undefined;
       io.say("Automation left off. You can turn it on later by running vicrew setup again.");
     }
   }
@@ -355,6 +384,7 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
     security: { mode, tools: secTools, failOn },
     ...(reviewer ? { reviewer } : {}),
     ...(work ? { work } : {}),
+    ...(work && verifyCfg ? { verify: verifyCfg } : {}),
   };
   const check = ProfileSchema.safeParse(config);
   if (!check.success) {

@@ -11,10 +11,12 @@ export type Obs = {
   fixRounds: number;
   testsOk?: boolean;
   scan?: "pass" | "fail" | "incomplete" | "off";
+  verify?: "pass" | "fail" | "off";
 };
 export type Action =
   | { do: "implement" }
   | { do: "fix-security" }
+  | { do: "fix-verification" }
   | { do: "open-mr" }
   | { do: "wait" }
   | { do: "fix"; reason: "review" | "conflicts"; round: number }
@@ -26,6 +28,7 @@ export function decide(obs: Obs, o: { maxFixRounds: number }): Action {
   if (!obs.pr) {
     if (obs.testsOk !== true) return { do: "implement" };
     if (obs.scan === "fail" || obs.scan === "incomplete") return { do: "fix-security" };
+    if (obs.verify === "fail") return { do: "fix-verification" };
     return { do: "open-mr" };
   }
   if (obs.pr.state === "merged") return { do: "complete" };

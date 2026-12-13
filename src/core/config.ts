@@ -75,6 +75,30 @@ const BaseProfile = z.object({
       review: {},
       extraDeny: [],
     }),
+  verify: z
+    .object({
+      enabled: z.boolean().default(false),
+      runs: z
+        .array(
+          z.object({
+            name: z.string().min(1),
+            command: z.string().min(1),
+            timeoutSec: z.number().int().positive().default(900),
+          }),
+        )
+        .default([]),
+      evidenceDir: z.string().min(1).default("vicrew-evidence"),
+      compare: z
+        .object({
+          reference: z.string().min(1),
+          actual: z.string().min(1),
+          tolerance: z.number().min(0).default(0),
+          relativeTolerance: z.number().min(0).max(1).default(0),
+          timeoutSec: z.number().int().positive().default(900),
+        })
+        .optional(),
+    })
+    .default({ enabled: false, runs: [], evidenceDir: "vicrew-evidence" }),
   reviewer: z
     .object({
       enabled: z.boolean().default(false),
@@ -119,6 +143,8 @@ export const ProfileSchema = BaseProfile.superRefine((p, ctx) => {
   const code = new Set(p.vcs.repos);
   const bad = (path: (string | number)[], message: string) =>
     ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
+  if (p.verify.enabled && p.verify.runs.length === 0 && !p.verify.compare)
+    bad(["verify", "runs"], "verify needs at least one run or a compare section");
   const inCode = (xs: string[]) => xs.length > 0 && xs.every((r) => code.has(r));
   if (p.reviewer.enabled && !inCode(p.reviewer.repos))
     bad(

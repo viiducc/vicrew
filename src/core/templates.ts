@@ -12,6 +12,7 @@ export function renderMrOpened(
     url: string;
     ticket?: string;
     scan?: "pass" | "fail" | "incomplete" | "off";
+    verify?: "pass" | "fail" | "off";
   },
   lang: Lang,
 ): string {
@@ -26,6 +27,9 @@ export function renderMrOpened(
     mr(m.repo, m.number, m.title),
     ...(m.ticket ? [`${L(lang, "Ticket", "Ticket")}: ${m.ticket}`] : []),
     `${L(lang, "Quét bảo mật", "Security scan")}: ${scan[m.scan ?? "off"]}`,
+    ...(m.verify && m.verify !== "off"
+      ? [`QA: ${m.verify === "pass" ? L(lang, "đạt", "passed") : L(lang, "lỗi", "failed")}`]
+      : []),
     m.url,
   ].join("\n");
 }

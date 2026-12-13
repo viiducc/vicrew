@@ -261,7 +261,7 @@ test("scope: an unknown repo is re-asked, never accepted", async () => {
 
 test("scope: work loop needs repos, a ticket label (or an explicit 'any'), local paths, checks and a daily limit", async () => {
   const h = harness({
-    answers: [...ANSWERS, "off", "no", "yes", "o/app", "", "/code/app", "bun test", "2", "yes"],
+    answers: [...ANSWERS, "off", "no", "yes", "o/app", "", "/code/app", "bun test", "2", "", "no", "yes"],
   });
   await runWizard(h.io, h.deps);
   const c = cfgOf(h);
@@ -274,7 +274,7 @@ test("scope: work loop needs repos, a ticket label (or an explicit 'any'), local
     maxJobsPerDay: 2,
   });
   const any = harness({
-    answers: [...ANSWERS, "off", "no", "yes", "o/app", "any", "/code/app", "", "3", "yes"],
+    answers: [...ANSWERS, "off", "no", "yes", "o/app", "any", "/code/app", "", "3", "", "no", "yes"],
   });
   await runWizard(any.io, any.deps);
   expect(cfgOf(any).work.onlyLabel).toBeUndefined();
@@ -287,4 +287,38 @@ test("scope: declining the final summary leaves all automation off", async () =>
   });
   expect((await runWizard(h.io, h.deps)).ok).toBe(true);
   expect(cfgOf(h).reviewer.enabled).toBe(false);
+});
+
+test("QA step: verification commands and a reference comparison are collected for the work loop", async () => {
+  const h = harness({
+    answers: [
+      ...ANSWERS,
+      "off",
+      "no",
+      "yes",
+      "o/app",
+      "",
+      "/code/app",
+      "bun test",
+      "2",
+      "npx playwright test e2e",
+      "yes",
+      "node ref.js",
+      "node act.js",
+      "yes",
+    ],
+  });
+  expect((await runWizard(h.io, h.deps)).ok).toBe(true);
+  const v = cfgOf(h).verify;
+  expect(v.enabled).toBe(true);
+  expect(v.runs).toEqual([{ name: "qa", command: "npx playwright test e2e", timeoutSec: 900 }]);
+  expect(v.compare).toMatchObject({ reference: "node ref.js", actual: "node act.js" });
+  expect(h.said.join("\n")).toMatch(/evidence/i);
+});
+
+test("QA step: it is not even asked when the work loop is off", async () => {
+  const h = harness({ answers: [...ANSWERS, "off"] });
+  await runWizard(h.io, h.deps);
+  expect(h.asked.some((q) => /verification/i.test(q))).toBe(false);
+  expect(cfgOf(h).verify.enabled).toBe(false);
 });
