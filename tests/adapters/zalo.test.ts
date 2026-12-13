@@ -1,0 +1,71 @@
+import { expect, test } from "bun:test";
+import { splitMessage, ZaloNotifier } from "../../src/adapters/notify/zalo";
+
+test("splitMessage keeps parts <=2000, splits on newline, preserves order and content", () => {
+  const lines = Array.from({ length: 120 }, (_, i) => `line ${i} ${"x".repeat(40)}`);
+  const text = lines.join("\n");
+  const parts = splitMessage(text);
+  expect(parts.length).toBeGreaterThan(1);
+  for (const p of parts) {
+    expect(p.length).toBeLessThanOrEqual(2000);
+    expect(p.length).toBeGreaterThan(0);
+  }
+  expect(parts.join("\n")).toBe(text);
+});
+
+test("splitMessage hard-splits a single 5000-char line", () => {
+  const parts = splitMessage("a".repeat(5000));
+  expect(parts.map((p) => p.length)).toEqual([2000, 2000, 1000]);
+});
+
+test("counts characters not bytes (Vietnamese + emoji)", () => {
+  const s = "Hôm qua đã làm xong ✅".repeat(90); // 2k+ chars, many multi-byte
+  for (const p of splitMessage(s)) expect([...p].length).toBeLessThanOrEqual(2000);
+  const emoji = "😀".repeat(2500);
+  for (const p of splitMessage(emoji)) expect([...p].length).toBeLessThanOrEqual(2000);
+  expect(splitMessage(emoji).join("")).toBe(emoji);
+});
+
+test("send posts {chat_id,text} to /bot<token>/sendMessage per part", async () => {
+  const calls: { url: string; body: unknown }[] = [];
+  const fake = (async (url: string, init: RequestInit) => {
+    calls.push({ url, body: JSON.parse(String(init.body)) });
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+  const n = new ZaloNotifier({ token: "T0KEN", chatId: "42", fetch: fake });
+  const r = await n.send(`${"a".repeat(2000)}\nb`);
+  expect(r.ok).toBe(true);
+  expect(calls).toHaveLength(2);
+  expect(calls[0]?.url).toBe("https://bot-api.zaloplatforms.com/botT0KEN/sendMessage");
+  expect(calls[0]?.body).toEqual({ chat_id: "42", text: "a".repeat(2000) });
+  expect(calls[1]?.body).toEqual({ chat_id: "42", text: "b" });
+});
+
+test("send returns ok:false without leaking the token, and never throws", async () => {
+  const boom = (async () => {
+    throw new Error("connect to https://bot-api.zaloplatforms.com/botSECRET/sendMessage failed");
+  }) as unknown as typeof fetch;
+  const r1 = await new ZaloNotifier({ token: "SECRET", chatId: "1", fetch: boom }).send("hi");
+  expect(r1.ok).toBe(false);
+  expect(r1.error).not.toContain("SECRET");
+  const http = (async () => new Response("bad SECRET", { status: 500 })) as unknown as typeof fetch;
+  const r2 = await new ZaloNotifier({ token: "SECRET", chatId: "1", fetch: http }).send("hi");
+  expect(r2.ok).toBe(false);
+  expect(r2.error).not.toContain("SECRET");
+});
+
+test("splitMessage preserves blank lines (leading, middle, trailing)", () => {
+  const text = "\nfirst\n\nsecond\n";
+  expect(splitMessage(text).join("\n")).toBe(text);
+});
+
+test("send never posts an empty part", async () => {
+  const bodies: string[] = [];
+  const fake = (async (_u: string, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)).text);
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+  const n = new ZaloNotifier({ token: "t", chatId: "1", fetch: fake });
+  expect((await n.send("\n\n")).ok).toBe(true);
+  expect(bodies).toEqual([]);
+});
