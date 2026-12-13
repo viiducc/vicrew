@@ -1,6 +1,9 @@
 #!/usr/bin/env bun
-import { existsSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
+import { chooseVisual } from "./adapters/visual/choose";
+import { installOffice } from "./adapters/visual/office";
 import { runDoctor, runReport } from "./core/commands";
 import { compose } from "./core/compose";
 import { loadProfile, loadSecrets } from "./core/config";
@@ -9,7 +12,7 @@ import { generateReport } from "./core/generate";
 import { profileDir } from "./core/paths";
 import { bunRunner } from "./util/exec";
 
-const USAGE = "usage: vicrew <setup|doctor|run|report|status> [--profile <name>] [--dry-run]";
+const USAGE = "usage: vicrew <setup|doctor|run|report|status|office install> [--profile <name>] [--dry-run]";
 
 export async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
@@ -26,6 +29,27 @@ export async function main(argv: string[]): Promise<number> {
   if (!cmd || cmd === "--help" || cmd === "-h") {
     console.log(USAGE);
     return cmd ? 0 : 1;
+  }
+
+  if (cmd === "office") {
+    if (rest[0] !== "install") {
+      console.error("usage: vicrew office install");
+      return 1;
+    }
+    const home = homedir();
+    const r = await installOffice({
+      runner: bunRunner,
+      home,
+      appHome: process.env.HERDR_APP_HOME ?? join(home, ".config", "herdr-app"),
+      vendorDir: join(home, ".vicrew", "vendor"),
+      fs: {
+        exists: existsSync,
+        mkdirp: (p) => void mkdirSync(p, { recursive: true }),
+        copy: (from, to) => cpSync(from, to, { recursive: true }),
+      },
+    });
+    console.log(r.message);
+    return r.ok ? 0 : 1;
   }
 
   if (cmd === "doctor") {
@@ -60,6 +84,7 @@ export async function main(argv: string[]): Promise<number> {
       profile,
       store: c.store,
       dir,
+      visual: chooseVisual({ isTTY: Boolean(process.stdout.isTTY), env: process.env }),
       sendReport: async () => {
         const text = await generateReport({ profile, ...c }, Date.now());
         const r = await c.notifier.send(text);
