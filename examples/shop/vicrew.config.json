@@ -1,0 +1,18 @@
+{
+  "name": "shop",
+  "timezone": "Asia/Ho_Chi_Minh",
+  "language": "en",
+  "report": { "time": "07:00" },
+  "notify": { "type": "zalo", "dailyCap": 20 },
+  "tracker": {
+    "type": "github",
+    "repo": "acme/shop-tickets",
+    "claimLabel": "crew-doing",
+    "doneLabel": "done"
+  },
+  "vcs": {
+    "type": "github",
+    "repos": ["acme/shop-web", "acme/shop-api"],
+    "integrationBranch": "develop"
+  }
+}

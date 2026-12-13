@@ -35,5 +35,5 @@ test("loadSecrets parses KEY=VALUE, ignores comments/blank, strips quotes", () =
 });
 
 test("profileDir honours VICREW_HOME", () => {
-  expect(profileDir("shop", { VICREW_HOME: "/x/y" })).toBe("/x/y/shop");
+  expect(profileDir("demo", { VICREW_HOME: "/x/y" })).toBe("/x/y/demo");
 });

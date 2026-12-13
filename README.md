@@ -20,7 +20,7 @@ work live in [Herdr](https://herdr.dev) as an office of little agents.
 - **Visible in Herdr**: agents report `working / blocked / done` and show up in the
   [herdr-office-layout](https://github.com/michaellandi/herdr-office-layout).
 - **Project-agnostic**: core knows nothing about your project. A *profile* (config + rules +
-  playbooks) adapts it. First case study: `examples/shop/`.
+  playbooks) adapts it. The repo ships a made-up example in `examples/shop/`; real projects keep their profile privately under `~/.vicrew/<name>/`.
 
 ## Install (one command, planned)
 Needs macOS and `git`. The installer adds Bun and `gh` if missing, installs `vicrew`, then runs a

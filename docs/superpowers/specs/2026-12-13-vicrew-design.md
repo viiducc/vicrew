@@ -9,10 +9,10 @@ results, learn from what they did, and report to the owner over a chat channel. 
 live in Herdr. Value: the owner's time and AI quota are never wasted, and the human is only pulled
 in for decisions or approvals.
 
-**shop is the first case study, not the product.** It proves the framework and drives the
-requirements, but nothing shop-specific (repo names, labels, a reference product, ticket conventions,
-Vietnamese text) may live in core code. It lives in `examples/shop/` as a config + knowledge +
-playbooks bundle ("a crew profile"). A second project should need only a new profile.
+**vicrew is a framework, not a product for one project.** It was driven by a real first project, but
+nothing project-specific (repo names, labels, product names, ticket conventions) may live in this
+repository. Each project is a *profile* (config + knowledge + playbooks) kept privately under
+`~/.vicrew/<name>/`; `examples/` only holds made-up ones. A second project should need only a new profile.
 
 ## Goals
 1. **Visualize** agents in Herdr (herdr-office-layout); status via OSC 7501 / `hc`.
@@ -33,7 +33,7 @@ playbooks bundle ("a crew profile"). A second project should need only a new pro
 ## Non-goals
 - No model training; "learning" = curated, reviewable knowledge + proposed skills.
 - Not a replacement for an existing review bot; vicrew *consumes* review results through an
-  adapter. (Case study: the existing shop bash review bot stays untouched.)
+  adapter. (An existing review bot in a project stays untouched.)
 - v1 is local (owner's machine: Playwright sessions, Herdr, local logins). Cloud later.
 
 ## Anti-goals
@@ -122,19 +122,10 @@ prioritization, per-adapter test strategy.
 P0 skeleton + config schema + notify adapter + `init`/`doctor` · P1 daily report + minimal Herdr visibility (state emitter, office layout installer) · P2 work loop
 for one repo · P3 Herdr roles/threads · P4 knowledge/learning · P5 more repos/trackers/idle modes.
 
-## Case study: shop (`examples/shop/`, profile — not core)
-- Tracker: issues of `acme/shop-BA` + project "shop Board". Labels `FE|BE|mobile`,
-  `P1-P3`, claim `crew-doing`, done `done`. Code repos: `shop-dealer-app`, `shop-admin`,
-  `shop-backend`; integration branch `develop`; work branches `bot/<ticket>`.
-- Review: existing bash bot (`~/.shop-review-bot`, launchd). Verdicts in PR comments with marker
-  `<!-- shop-review-bot -->`, headlines `ĐẠT | CHẶN MERGE | ĐẠT — CẦN NGƯỜI MERGE | KHÔNG tự
-  merge`; it squash-merges `ĐẠT` PRs itself, re-reviews on each new head SHA, skips drafts and
-  labels `wip|no-auto-merge|human-review`, does not wait for CI. Mapping: merged = done;
-  CHẶN = fix round; CẦN NGƯỜI MERGE/not MERGEABLE = resolve conflicts or `blocked`.
-- Notify: existing Zalo bot API (send-only, 2000 chars) as in its `notify.sh`.
-- Verification playbook: Playwright against shop web/admin and a reference product using an existing
-  logged-in browser profile (path in local config, never in git); compare is functional + side-by-side
-  screenshots judged per acceptance criterion.
-- Idle work: SRS docs, feature testing, knowledge upkeep.
-- Ticket->repo routing and selection: starts from the default ruleset plus shop seed rules
-  (`[Dealer]`->dealer-app, `[Admin]`->admin, `BE`->backend); unknown cases are asked and learned.
+## Reference profile (generic)
+A profile names: the tracker repo and its labels (claim label, done label, priority labels), the code
+repos and integration branch, the review bot's comment marker and verdict patterns, the chat channel,
+the verification playbook (for example browser comparison against a reference product with a logged-in
+profile that never enters git), idle-work list, and routing seeds (ticket pattern -> repo). Review verdicts
+map to ticket states: merged = done; blocking verdict = fix round; needs-human or not mergeable =
+resolve conflicts or `blocked`. See `examples/shop/` for a made-up profile.

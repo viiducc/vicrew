@@ -2,7 +2,7 @@
 
 - Read `docs/superpowers/specs/2026-12-13-vicrew-design.md` and the active plan in `docs/superpowers/plans/` first.
 - Stack: Bun + TypeScript (strict) + Biome. Tests: `bun test`. Lint: `bun run lint`. Types: `bun run typecheck`.
-- Core (`src/`) must stay project-agnostic: no shop/a reference product/acme strings. Project facts live in `examples/<profile>/`.
+- Core (`src/`) must stay project-agnostic: no project-, company- or product-specific names (a test enforces this across the whole repo). Project facts live in a profile under `~/.vicrew/<name>/`; `examples/` holds only generic, made-up ones.
 - TDD: write the failing test first. Pure functions for logic; side effects only in adapters.
 - Never log or commit tokens. `secrets.env` and `.vicrew/` are git-ignored.
 - Never commit/push/open PRs without the owner's explicit permission. Never merge, never push protected branches, never deploy.

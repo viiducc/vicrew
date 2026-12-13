@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A generic, installable `vicrew` CLI/daemon that loads a project profile, sends a daily report (yesterday / today / blockers) to Zalo at the configured time, and ships an shop example profile.
+**Goal:** A generic, installable `vicrew` CLI/daemon that loads a project profile, sends a daily report (yesterday / today / blockers) to Zalo at the configured time, and ships a generic example profile.
 
 **Architecture:** Bun + TypeScript core with adapters behind interfaces (notify, tracker, vcs, exec). Pure functions for report building and schedule decisions; side effects only in adapters and the daemon loop. State in SQLite (`bun:sqlite`) under `~/.vicrew/<profile>/`.
 
@@ -15,7 +15,7 @@
 ## Global Constraints
 
 - Bun (not npm/yarn/pnpm), Biome (not ESLint/Prettier), TypeScript `strict: true`.
-- Core (`src/`) contains **no** project-specific strings: a test fails if `src/**` matches `/shop|ref|acme/i`. Project facts live only in profiles/config.
+- Core (`src/`) contains **no** project-specific strings: a test fails if any tracked file matches the denylist of project, company or product names. Project facts live only in profiles/config under `~/.vicrew/<name>/`.
 - Default timezone `Asia/Ho_Chi_Minh`; default report time `07:00`.
 - Zalo: `POST https://bot-api.zaloplatforms.com/bot<TOKEN>/sendMessage`, JSON `{chat_id, text}`, text max 2000 chars (split, never truncate silently).
 - Tokens never appear in logs, errors, or git. `secrets.env` and `.vicrew/` are git-ignored.
@@ -70,7 +70,7 @@ tests/**                       mirrors src
 
 **Interfaces:** Produces scripts `test` (`bun test`), `lint` (`biome check .`), `typecheck` (`tsc --noEmit`).
 
-- [ ] **Step 1: Failing test** `tests/purity.test.ts` — `test("core has no project-specific strings")`: read every file under `src/`, assert none matches `/shop|ref|acme/i`.
+- [ ] **Step 1: Failing test** `tests/purity.test.ts` — `test("core has no project-specific strings")`: read every tracked text file in the repo, assert none matches the denylist (spelled in pieces inside the test so the test itself does not contain the names).
 - [ ] **Step 2:** Run `bun test` → FAIL (no files / no project) — then create the project files so the test runs and passes trivially on an empty `src/cli.ts` that prints usage.
 - [ ] **Step 3:** `.gitignore` lists `node_modules`, `.vicrew/`, `secrets.env`, `*.log`, `evidence/`. Add dependency `zod`.
 - [ ] **Step 4:** Run `bun test && bun run lint && bun run typecheck` → all pass.
@@ -186,15 +186,15 @@ tests/**                       mirrors src
 - [ ] **Step 1: Failing tests:** `renderPlist contains label, KeepAlive, absolute program arguments and no token`; `wizard writes secrets.env with 0600 and config that passes loadProfile` (fake io, temp VICREW_HOME); `wizard aborts without writing if test message fails`; `wizard does not install launchd on "no"`.
 - [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** Run → PASS. **Step 5: Commit** (ask owner first).
 
-### Task 11: shop example profile and smoke test
+### Task 11: Generic example profile and smoke test
 
 **Files:** Create `examples/shop/vicrew.config.json`, `examples/shop/README.md`; Test `tests/examples.test.ts`.
 
-**Contents (pinned by spec):** `name: "shop"`, tracker `{type:"github", repo:"acme/shop-BA", claimLabel:"crew-doing", doneLabel:"done"}`, vcs repos `acme/shop-dealer-app`, `acme/shop-admin`, `acme/shop-backend`, `integrationBranch:"develop"`, `language:"vi"`, report `07:00`, tz `Asia/Ho_Chi_Minh`. README: copy to `~/.vicrew/shop/`, run `vicrew init`/`doctor`, and a note that the existing review bot is untouched.
+**Contents:** a made-up project: `name: "shop"`, tracker `{type:"github", repo:"acme/shop-tickets", claimLabel:"crew-doing", doneLabel:"done"}`, vcs repos `acme/shop-web`, `acme/shop-api`, `integrationBranch:"develop"`, `language:"en"`, report `07:00`, tz `Asia/Ho_Chi_Minh`. README: copy to `~/.vicrew/shop/`, run `vicrew setup`/`doctor`/`report --dry-run`, and state that real projects keep their profile privately under `~/.vicrew/<name>/`, never in this repository.
 
-- [ ] **Step 1: Failing test:** `example profile passes loadProfile`.
-- [ ] **Step 2:** Run → FAIL. **Step 3:** Create files. **Step 4:** Run `bun test && bun run lint && bun run typecheck` → all pass (including the purity test, which scans `src/` only).
-- [ ] **Step 5: Manual smoke (read-only):** `vicrew report --now --dry-run --profile shop` against real GitHub; expect a rendered report with real item titles. Then, **only with the owner's go-ahead**, one real send to Zalo.
+- [ ] **Step 1: Failing test:** `example profile passes loadProfile with the pinned values`.
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Create files. **Step 4:** Run `bun test && bun run lint && bun run typecheck` → all pass (including the repo-wide purity test).
+- [ ] **Step 5: Manual smoke (read-only):** with a real private profile under `~/.vicrew/<name>/`, run `vicrew report --dry-run --profile <name>` against real GitHub; expect a rendered report with real item titles. A real Zalo send only with the owner's go-ahead.
 - [ ] **Step 6: Commit** (ask owner first).
 
 ### Task 12: Herdr visualization (minimal, in P1)
