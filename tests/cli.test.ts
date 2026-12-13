@@ -177,3 +177,44 @@ test("--profile with a path-like name is refused", async () => {
     expect(r.err).toContain("profile name");
   }
 });
+
+test("scan --ci-init writes a workflow with the profile's tools and never overwrites", async () => {
+  const home = mkdtempSync(join(tmpdir(), "vicrew-cli-"));
+  const repo = mkdtempSync(join(tmpdir(), "vicrew-repo-"));
+  const { mkdirSync, existsSync, readFileSync } = await import("node:fs");
+  mkdirSync(join(home, "p"), { recursive: true });
+  writeFileSync(
+    join(home, "p", "vicrew.config.json"),
+    JSON.stringify({
+      name: "p",
+      tracker: { type: "github", repo: "o/r" },
+      vcs: { type: "github", repos: ["o/r"], integrationBranch: "develop" },
+      security: { mode: "ci", tools: ["gitleaks"], failOn: "high" },
+    }),
+  );
+  const a = await runCli(["scan", "--ci-init", "--dir", repo, "--profile", "p"], home);
+  expect(a.code).toBe(0);
+  const f = join(repo, ".github", "workflows", "vicrew-security.yml");
+  expect(existsSync(f)).toBe(true);
+  expect(readFileSync(f, "utf8")).toContain("gitleaks");
+  const b = await runCli(["scan", "--ci-init", "--dir", repo, "--profile", "p"], home);
+  expect(b.code).toBe(1);
+  expect(b.err).toContain("already exists");
+});
+
+test("scan with security off tells the user how to enable it", async () => {
+  const home = mkdtempSync(join(tmpdir(), "vicrew-cli-"));
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(join(home, "p"), { recursive: true });
+  writeFileSync(
+    join(home, "p", "vicrew.config.json"),
+    JSON.stringify({
+      name: "p",
+      tracker: { type: "github", repo: "o/r" },
+      vcs: { type: "github", repos: ["o/r"], integrationBranch: "develop" },
+    }),
+  );
+  const r = await runCli(["scan", "--profile", "p"], home);
+  expect(r.code).toBe(0);
+  expect(r.err).toContain("vicrew setup");
+});

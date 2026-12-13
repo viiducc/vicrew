@@ -129,3 +129,11 @@ the verification playbook (for example browser comparison against a reference pr
 profile that never enters git), idle-work list, and routing seeds (ticket pattern -> repo). Review verdicts
 map to ticket states: merged = done; blocking verdict = fix round; needs-human or not mergeable =
 resolve conflicts or `blocked`. See `examples/shop/` for a made-up profile.
+
+## Security gate for merge requests
+Optional and chosen during setup (`security.mode`: off | local | ci | both; `security.tools`: gitleaks, trivy,
+semgrep, mobsfscan; `security.failOn`: critical | high | medium | low). The work loop (P2) runs the local scan
+after tests and before opening an MR; a blocking or incomplete scan means fix first, never open the MR silently.
+CI mode generates a GitHub Actions workflow with only the chosen tools, written on request and never committed
+automatically. Findings are normalized to one shape and never carry secret values. A missing or crashed tool is
+"incomplete", not a pass. Delivered now: `vicrew scan` and `--ci-init`; the work-loop hook comes with P2.

@@ -32,6 +32,13 @@ export const ProfileSchema = z.object({
     claimLabel: z.string().optional(),
     doneLabel: z.string().optional(),
   }),
+  security: z
+    .object({
+      mode: z.enum(["off", "local", "ci", "both"]).default("off"),
+      tools: z.array(z.enum(["gitleaks", "trivy", "semgrep", "mobsfscan"])).default([]),
+      failOn: z.enum(["critical", "high", "medium", "low"]).default("high"),
+    })
+    .default({ mode: "off", tools: [], failOn: "high" }),
   vcs: z.object({
     type: z.literal("github"),
     repos: z.array(z.string().min(1)).min(1),

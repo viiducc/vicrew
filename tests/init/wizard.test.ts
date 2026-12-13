@@ -139,3 +139,27 @@ test("a blank tracker repo is re-asked right away, keeping the token and chat id
   expect(r.ok).toBe(true);
   expect(h.getMeCalls()).toBe(1);
 });
+
+test("security guide: chosen mode and tools are written to the config; default is off", async () => {
+  const off = harness({ answers: ANSWERS });
+  await runWizard(off.io, off.deps);
+  expect(loadProfile(join(off.home, "demo", "vicrew.config.json")).security.mode).toBe("off");
+
+  const h = harness({ answers: [...ANSWERS, "both", "gitleaks, semgrep", "medium"] });
+  const r = await runWizard(h.io, h.deps);
+  expect(r.ok).toBe(true);
+  expect(loadProfile(join(h.home, "demo", "vicrew.config.json")).security).toEqual({
+    mode: "both",
+    tools: ["gitleaks", "semgrep"],
+    failOn: "medium",
+  });
+  const all = h.said.join("\n");
+  for (const t of ["trivy", "gitleaks", "semgrep", "mobsfscan"]) expect(all).toContain(t);
+  expect(all).toContain("brew install");
+});
+
+test("security: invalid tool names are re-asked", async () => {
+  const h = harness({ answers: [...ANSWERS, "local", "nmap", "trivy", ""] });
+  await runWizard(h.io, h.deps);
+  expect(loadProfile(join(h.home, "demo", "vicrew.config.json")).security.tools).toEqual(["trivy"]);
+});

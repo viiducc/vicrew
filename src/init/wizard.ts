@@ -1,6 +1,8 @@
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Notifier } from "../adapters/notify/types";
+import { type Severity, TOOLS, type Tool } from "../adapters/scan/parse";
+import { INSTALL_HINT } from "../adapters/scan/run";
 import { isValidTime, isValidTimezone } from "../core/config";
 import { isValidProfileName, profileDir } from "../core/paths";
 
@@ -24,6 +26,19 @@ const ZALO_STEPS = `Step 2 — create your Zalo bot (about 2 minutes)
   3. Name the bot (the name must start with "Bot", e.g. "Bot MyCrew") and fill the required fields.
   4. Press "Tạo Bot". Zalo then sends you a message with the Bot Token (looks like 12345689:abc-xyz).
   Note: the free Basic plan allows 3,000 messages per month; vicrew caps itself at 20 per day.`;
+
+const SECURITY_GUIDE = `Step 5 — security scanning for merge requests (optional)
+  Before the crew opens an MR it can scan for security problems. Pick where:
+    off    no scanning (default)
+    local  scan on your machine before the MR is opened
+    ci     add a GitHub Actions workflow so every MR is scanned
+    both   local scan and CI
+  Tools (all free, you choose which):
+    gitleaks   leaked secrets and keys        ${INSTALL_HINT.gitleaks}
+    trivy      vulnerable dependencies, secrets, Docker/IaC misconfig   ${INSTALL_HINT.trivy}
+    semgrep    static code analysis           ${INSTALL_HINT.semgrep}
+    mobsfscan  Android/iOS app code           ${INSTALL_HINT.mobsfscan}
+  A tool that is not installed makes a local scan "incomplete" — never a pass.`;
 
 export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: boolean; dir?: string }> {
   io.say("vicrew setup\n");
@@ -134,6 +149,50 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
     .map((s) => s.trim())
     .filter(Boolean);
 
+  const launchdAnswer = await io.ask(
+    "Install the background service (launchd) so vicrew runs by itself? [y/N]: ",
+  );
+
+  io.say(SECURITY_GUIDE);
+  const mode = await askValid(
+    "Scan mode off/local/ci/both [off]: ",
+    "off",
+    (v) => ["off", "local", "ci", "both"].includes(v),
+    "Type off, local, ci or both.",
+  );
+  if (!mode) {
+    io.say(
+      "Security answers were invalid after several tries. Nothing was written; run `vicrew setup` again.",
+    );
+    return { ok: false };
+  }
+  let secTools: Tool[] = [];
+  let failOn: Severity = "high";
+  if (mode !== "off") {
+    const list = await askValid(
+      `Tools, comma separated [${TOOLS.join(",")}]: `,
+      TOOLS.join(","),
+      (v) =>
+        v
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .every((t) => (TOOLS as readonly string[]).includes(t)),
+      `Choose from: ${TOOLS.join(", ")}.`,
+    );
+    secTools = (list ?? "")
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean) as Tool[];
+    const sev = await askValid(
+      "Block the MR at severity critical/high/medium/low [high]: ",
+      "high",
+      (v) => ["critical", "high", "medium", "low"].includes(v),
+      "Type critical, high, medium or low.",
+    );
+    failOn = (sev ?? "high") as Severity;
+  }
+
   const test = await deps
     .makeNotifier(token, chatId)
     .send(`vicrew setup OK (profile ${name}). Daily report at ${time}.`);
@@ -154,11 +213,14 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
     notify: { type: "zalo", dailyCap: 20 },
     tracker: { type: "github", repo: trackerRepo },
     vcs: { type: "github", repos, integrationBranch: branch },
+    security: { mode, tools: secTools, failOn },
   };
   writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
   io.say(`Wrote ${configPath} and ${secretsPath} (mode 600).`);
 
-  if (yes(await io.ask("Install the background service (launchd) so vicrew runs by itself? [y/N]: "))) {
+  if (mode === "ci" || mode === "both")
+    io.say(`Add the CI workflow to a code repo with: vicrew scan --ci-init --dir <repo> --profile ${name}`);
+  if (yes(launchdAnswer)) {
     await deps.installLaunchd(name);
     io.say("Background service requested (see any error above).");
   } else {

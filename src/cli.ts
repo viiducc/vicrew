@@ -1,9 +1,11 @@
 #!/usr/bin/env bun
-import { cpSync, existsSync, mkdirSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { ZaloNotifier } from "./adapters/notify/zalo";
+import { renderCiWorkflow } from "./adapters/scan/ci";
+import { formatScan, runScan } from "./adapters/scan/run";
 import { chooseVisual } from "./adapters/visual/choose";
 import { installOffice } from "./adapters/visual/office";
 import { runDoctor, runReport } from "./core/commands";
@@ -18,7 +20,8 @@ import { runWizard } from "./init/wizard";
 import { getMe, waitForChatId } from "./init/zalo-setup";
 import { bunRunner } from "./util/exec";
 
-const USAGE = "usage: vicrew <setup|doctor|run|report|status|office install> [--profile <name>] [--dry-run]";
+const USAGE =
+  "usage: vicrew <setup|doctor|run|report|status|scan|office install> [--profile <name>] [--dry-run]";
 
 function officeInstall() {
   const home = homedir();
@@ -127,6 +130,50 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   if (cmd === "setup") return setupCommand();
+
+  if (cmd === "scan") {
+    if (!existsSync(configPath)) {
+      console.error(`No profile at ${configPath}. Run \`vicrew setup\` first.`);
+      return 1;
+    }
+    let profile: ReturnType<typeof loadProfile>;
+    try {
+      profile = loadProfile(configPath);
+    } catch (e) {
+      console.error(
+        `vicrew: config error in ${configPath}: ${(e instanceof Error ? e.message : String(e)).split("\n").join(" | ")}`,
+      );
+      return 78;
+    }
+    const sec = profile.security;
+    const target = resolve(opt("dir") ?? ".");
+    if (sec.mode === "off" || sec.tools.length === 0) {
+      console.error(
+        `Security scanning is off for profile "${name}". Run \`vicrew setup --profile ${name}\` to choose tools, or set "security" in ${configPath}.`,
+      );
+      return 0;
+    }
+    if (flag("ci-init")) {
+      const file = join(target, ".github", "workflows", "vicrew-security.yml");
+      if (existsSync(file)) {
+        console.error(`${file} already exists; not overwriting.`);
+        return 1;
+      }
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, renderCiWorkflow(sec.tools, sec.failOn));
+      console.log(`Wrote ${file}. Review it, then commit it yourself.`);
+      return 0;
+    }
+    if (sec.mode === "ci") {
+      console.error(
+        "Profile security mode is ci-only; run with --ci-init to create the workflow, or change the mode to local/both.",
+      );
+      return 0;
+    }
+    const summary = await runScan({ runner: bunRunner, dir: target, tools: sec.tools, failOn: sec.failOn });
+    console.log(formatScan(summary));
+    return summary.ok ? 0 : 1;
+  }
 
   if (cmd === "doctor") {
     const r = await runDoctor({ configPath, secretsPath, dir, runner: bunRunner, fetch });

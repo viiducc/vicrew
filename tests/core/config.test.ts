@@ -51,3 +51,13 @@ test("isValidProfileName allows simple names only", async () => {
   for (const ok of ["default", "shop", "my-proj_2"]) expect(isValidProfileName(ok)).toBe(true);
   for (const bad of ["", ".", "..", "../x", "a/b", "-x", "a b"]) expect(isValidProfileName(bad)).toBe(false);
 });
+
+test("security section defaults to off with high fail threshold and validates tools", () => {
+  const p = join(tmp(), "c.json");
+  writeFileSync(p, JSON.stringify(minimal));
+  const c = loadProfile(p);
+  expect(c.security).toEqual({ mode: "off", tools: [], failOn: "high" });
+  const q = join(tmp(), "d.json");
+  writeFileSync(q, JSON.stringify({ ...minimal, security: { mode: "both", tools: ["trivy", "bogus"] } }));
+  expect(() => loadProfile(q)).toThrow(/security/);
+});

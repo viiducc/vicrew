@@ -16,6 +16,7 @@ work live in [Herdr](https://herdr.dev) as an office of little agents.
 - **Daily report** at a set time (default 07:00): yesterday / today / blockers, sent to Zalo.
 - **Autonomous work loop**: claim ticket → implement → verify with evidence → open MR → poll review → fix → repeat. Never waits for you to paste results. Never merges.
 - **Idle work**: when the tracker is empty it writes specs, tests features, and updates its knowledge so no quota is wasted.
+- **Security gate on every MR** (optional, you choose in setup): scans for leaked secrets, vulnerable dependencies, code flaws and mobile-app issues with [gitleaks](https://github.com/gitleaks/gitleaks), [trivy](https://github.com/aquasecurity/trivy), [semgrep](https://github.com/semgrep/semgrep) and [mobsfscan](https://github.com/MobSF/mobsfscan), locally and/or in CI. See [Security scanning](#security-scanning).
 - **Learns**: lessons are saved as markdown notes (local-first) and consulted before the next task.
 - **Visible in Herdr**: agents report `working / blocked / done` and show up in the
   [herdr-office-layout](https://github.com/michaellandi/herdr-office-layout).
@@ -34,13 +35,40 @@ gh api repos/viiducc/vicrew/contents/install.sh --jq .content | base64 -d | bash
 curl -fsSL https://raw.githubusercontent.com/viiducc/vicrew/main/install.sh | bash
 ```
 
-Then everyday commands: `vicrew status`, `vicrew doctor`, `vicrew report --now`, `vicrew office install`.
+Then everyday commands: `vicrew status`, `vicrew doctor`, `vicrew report --now`, `vicrew scan`, `vicrew office install`.
 
 ### From source (contributors)
 ```bash
 bun install
 bun run src/cli.ts setup
 ```
+
+## Security scanning
+`vicrew setup` has a guided step (step 5) where you pick **where** to scan and **which tools**. Nothing is on by default.
+
+| Mode | What happens |
+|---|---|
+| `off` | no scanning (default) |
+| `local` | `vicrew scan` runs the chosen tools on your machine before an MR is opened |
+| `ci` | `vicrew scan --ci-init --dir <repo>` writes `.github/workflows/vicrew-security.yml` (only your chosen tools) so every MR is scanned |
+| `both` | local scan plus CI |
+
+| Tool | Finds | Install |
+|---|---|---|
+| gitleaks | leaked secrets and keys | `brew install gitleaks` |
+| trivy | vulnerable dependencies, secrets, Docker/IaC misconfiguration | `brew install trivy` |
+| semgrep | static code analysis | `brew install semgrep` |
+| mobsfscan | Android / iOS app code | `pipx install mobsfscan` |
+
+```jsonc
+// ~/.vicrew/<profile>/vicrew.config.json
+"security": { "mode": "both", "tools": ["gitleaks", "trivy", "semgrep"], "failOn": "high" }
+```
+
+- `failOn` (`critical|high|medium|low`) is the severity that blocks the MR.
+- A tool that is **not installed or crashed makes the scan "incomplete", never a pass**; `vicrew scan` then exits 1 and prints the install command.
+- Secret values are never copied into reports, logs or Zalo messages (gitleaks runs with `--redact`).
+- The generated workflow never overwrites an existing file and is not committed for you. It uses `:latest` images: pin the tags you trust.
 
 ## Safety
 Agents may push `bot/*` branches and open MRs into the integration branch. They may never merge,
