@@ -1,0 +1,24 @@
+{
+  "name": "vicrew",
+  "version": "0.0.1",
+  "description": "Autonomous AI dev crew: tickets to MRs, reports on chat, visualized in Herdr.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "bin": {
+    "vicrew": "src/cli.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "lint": "biome check .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "bun-types": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}
