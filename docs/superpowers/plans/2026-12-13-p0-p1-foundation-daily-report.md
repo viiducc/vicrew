@@ -31,7 +31,8 @@
 4. `gh` missing or unauthenticated: report still sends, with the section marked unavailable instead of crashing.
 5. Missing/empty secrets or bad config: `doctor` reports exactly what is missing; daemon exits non-zero with a clear message (no crash loop with token in output).
 6. Herdr not installed: `office install` explains how to install and changes nothing; the daemon keeps working with the no-op visual.
-7. Two daemon instances: second one refuses to start (pid lock).
+7. Installer run twice, or on a machine missing bun/gh/git: second run updates and resumes; missing tools give an actionable message, never a half-installed state.
+8. Two daemon instances: second one refuses to start (pid lock).
 
 ## File Structure
 
@@ -54,6 +55,8 @@ src/adapters/vcs/types.ts      Vcs
 src/adapters/vcs/github.ts     GithubVcs
 src/init/wizard.ts             guided setup
 src/init/launchd.ts            plist renderer/installer
+src/init/setup.ts              one-shot guided setup orchestrator
+install.sh                     one-command installer
 src/adapters/visual/*          Herdr OSC 7501 emitter + office layout installer
 examples/shop/vicrew.config.json, README.md
 tests/**                       mirrors src
@@ -207,6 +210,19 @@ tests/**                       mirrors src
 
 - [ ] **Step 1: Failing tests:** `OscVisual writes the exact escape sequence for each state`; `NoopVisual writes nothing`; `installOffice returns ok:false with instructions and runs no commands when herdr-app is absent` (fake runner records calls); `installOffice with herdr present copies the four paths, runs check then layout.switch, in that order`; `daemon sets working then idle around a successful report and blocked on failure` (fake Visual).
 - [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** Run → PASS. **Step 5:** Manual: with Herdr installed, `vicrew office install` then `vicrew report --now --dry-run` and see the agent move to a desk. **Step 6: Commit** (ask owner first).
+
+### Task 13: One-command install and `vicrew setup`
+
+**Files:** Create `install.sh`, `src/init/setup.ts`; Modify `src/cli.ts`; Test `tests/init/setup.test.ts`, `tests/install.test.ts`.
+
+**Interfaces:**
+- `runSetup(io, deps): Promise<{ok: boolean; steps: {name: string; status: "done"|"skipped"|"failed"; hint?: string}[]}>` runs, in order: wizard (Task 10) → `doctor` (Task 9) → Herdr check (installed? else print install instructions and mark `skipped`) → `installOffice` (Task 12, only if Herdr present) → launchd install (only after an explicit yes). A failed step stops the run and prints the fix; re-running `setup` is idempotent (skips completed steps, never overwrites existing secrets without asking).
+- `install.sh` (POSIX sh, `set -eu`): refuse non-macOS/Linux with a clear message; install Bun via `https://bun.sh/install` if absent; require `git` and `gh` (on macOS offer `brew install gh` only if brew exists, otherwise print the instruction); clone or `git pull --ff-only` into `${VICREW_APP:-$HOME/.vicrew/app}`; `bun install --frozen-lockfile`; write an executable `~/.local/bin/vicrew` shim that runs `bun run <app>/src/cli.ts "$@"`; warn if `~/.local/bin` is not on PATH; finally `exec vicrew setup`. Safe to re-run (update + setup). It never reads or prints secrets and never uses `sudo`.
+- Later (not in this plan): publish `bun build --compile` binaries on GitHub Releases and let `install.sh` download them.
+
+- [ ] **Step 1: Failing tests:** `runSetup runs steps in the documented order` (fake deps); `runSetup stops at the first failed step and reports its hint`; `runSetup skips office install when Herdr is absent and still succeeds`; `runSetup re-run does not overwrite existing secrets without confirmation`; `install.sh passes shellcheck` and `install.sh with VICREW_APP pointing at a temp dir and a stubbed bun/git/gh on PATH creates the shim and does not touch $HOME outside the temp dir` (run with `HOME` set to a temp dir).
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** Run → PASS.
+- [ ] **Step 5:** Manual on a clean temp `HOME`: run the one-liner, expect setup to start and `vicrew doctor` to be reachable. **Step 6: Commit** (ask owner first).
 
 ---
 

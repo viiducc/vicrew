@@ -18,13 +18,24 @@ work live in [Herdr](https://herdr.dev) as an office of little agents.
 - **Project-agnostic**: core knows nothing about your project. A *profile* (config + rules +
   playbooks) adapts it. First case study: `examples/shop/`.
 
-## Quick start (planned)
+## Install (one command, planned)
+Needs macOS and `git`. The installer adds Bun and `gh` if missing, installs `vicrew`, then runs a
+guided setup (Zalo bot, repos, Herdr office, background service).
+
+```bash
+# while the repo is private (uses your logged-in gh)
+gh api repos/viiducc/vicrew/contents/install.sh --jq .content | base64 -d | bash
+
+# once public
+curl -fsSL https://raw.githubusercontent.com/viiducc/vicrew/main/install.sh | bash
+```
+
+Then everyday commands: `vicrew status`, `vicrew doctor`, `vicrew report --now`, `vicrew office install`.
+
+### From source (contributors)
 ```bash
 bun install
-bun run src/cli.ts init      # guided: create Zalo bot, paste token, pick repos
-bun run src/cli.ts doctor    # verify everything
-bun run src/cli.ts office install   # install Herdr office layout (needs Herdr installed)
-bun run src/cli.ts run
+bun run src/cli.ts setup
 ```
 
 ## Safety
