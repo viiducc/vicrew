@@ -121,3 +121,59 @@ test("doctor does not create a missing profile directory and says so clearly", a
   expect(r.lines.join("\n")).toContain("profile directory missing");
   expect(r.lines.join("\n")).not.toContain("not writable");
 });
+
+import { main } from "../src/cli";
+
+async function runCli(argv: string[], home: string) {
+  const prev = process.env.VICREW_HOME;
+  process.env.VICREW_HOME = home;
+  const errs: string[] = [];
+  const orig = console.error;
+  console.error = (...a: unknown[]) => {
+    errs.push(a.join(" "));
+  };
+  try {
+    return { code: await main(argv), err: errs.join("\n") };
+  } finally {
+    console.error = orig;
+    if (prev === undefined) process.env.VICREW_HOME = undefined as unknown as string;
+    else process.env.VICREW_HOME = prev;
+  }
+}
+
+test("run: invalid config exits 78 with one clear line instead of a stack trace", async () => {
+  const home = mkdtempSync(join(tmpdir(), "vicrew-cli-"));
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(join(home, "p"), { recursive: true });
+  writeFileSync(join(home, "p", "vicrew.config.json"), JSON.stringify({ name: "p" }));
+  const r = await runCli(["run", "--profile", "p"], home);
+  expect(r.code).toBe(78);
+  expect(r.err).toContain("vicrew doctor");
+});
+
+test("run: missing secrets exits 78 and names the missing keys", async () => {
+  const home = mkdtempSync(join(tmpdir(), "vicrew-cli-"));
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(join(home, "p"), { recursive: true });
+  writeFileSync(
+    join(home, "p", "vicrew.config.json"),
+    JSON.stringify({
+      name: "p",
+      tracker: { type: "github", repo: "o/r" },
+      vcs: { type: "github", repos: ["o/r"], integrationBranch: "develop" },
+    }),
+  );
+  const r = await runCli(["run", "--profile", "p"], home);
+  expect(r.code).toBe(78);
+  expect(r.err).toContain("ZALO_BOT_TOKEN");
+  expect(r.err).toContain("ZALO_CHAT_ID");
+});
+
+test("--profile with a path-like name is refused", async () => {
+  const home = mkdtempSync(join(tmpdir(), "vicrew-cli-"));
+  for (const bad of ["..", "../x", "a/b"]) {
+    const r = await runCli(["doctor", "--profile", bad], home);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("profile name");
+  }
+});

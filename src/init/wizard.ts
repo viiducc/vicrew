@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Notifier } from "../adapters/notify/types";
-import { profileDir } from "../core/paths";
+import { isValidTime, isValidTimezone } from "../core/config";
+import { isValidProfileName, profileDir } from "../core/paths";
 
 export type WizardIO = { ask(q: string): Promise<string>; say(s: string): void };
 export type WizardDeps = {
@@ -15,8 +16,9 @@ export type WizardDeps = {
 };
 
 const yes = (s: string) => /^(y|yes|c|có)$/i.test(s.trim());
+const MAX_TRIES = 3;
 
-const ZALO_STEPS = `Step 1 — create your Zalo bot (about 2 minutes)
+const ZALO_STEPS = `Step 2 — create your Zalo bot (about 2 minutes)
   1. Open the Zalo app and search for the Official Account "Zalo Bot Manager".
   2. In that chat, choose "Tạo bot" (Create bot). This opens the mini app Zalo Bot Creator.
   3. Name the bot (the name must start with "Bot", e.g. "Bot MyCrew") and fill the required fields.
@@ -25,8 +27,45 @@ const ZALO_STEPS = `Step 1 — create your Zalo bot (about 2 minutes)
 
 export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: boolean; dir?: string }> {
   io.say("vicrew setup\n");
-  io.say(ZALO_STEPS);
 
+  /** Ask until `valid` accepts the answer (blank takes `def` when given); gives up after a few tries. */
+  const askValid = async (
+    q: string,
+    def: string | undefined,
+    valid: (v: string) => boolean,
+    hint: string,
+  ) => {
+    for (let i = 0; i < MAX_TRIES; i++) {
+      const v = ((await io.ask(q)).trim() || def) ?? "";
+      if (v && valid(v)) return v;
+      io.say(`  ${hint}`);
+    }
+    return undefined;
+  };
+
+  const name = await askValid(
+    "Step 1 — profile name [default]: ",
+    "default",
+    isValidProfileName,
+    "Use letters, digits, - or _ (start with a letter or digit).",
+  );
+  if (!name) {
+    io.say("No valid profile name. Nothing was written.");
+    return { ok: false };
+  }
+  const dir = profileDir(name, deps.env);
+  const secretsPath = join(dir, "secrets.env");
+  const configPath = join(dir, "vicrew.config.json");
+
+  if (existsSync(secretsPath) && existsSync(configPath)) {
+    const redo = await io.ask(`Profile "${name}" is already set up in ${dir}. Redo it from scratch? [y/N]: `);
+    if (!yes(redo)) {
+      io.say("Keeping the existing profile.");
+      return { ok: true, dir };
+    }
+  }
+
+  io.say(ZALO_STEPS);
   const token = (await io.ask("\nPaste the Bot Token: ")).trim();
   if (!token) {
     io.say("No token given. Nothing was written.");
@@ -38,7 +77,7 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
     return { ok: false };
   }
   io.say(
-    'Token accepted.\n\nStep 2 — now open your new bot in Zalo and send it any message (e.g. "hi"). Waiting...',
+    'Token accepted.\n\nStep 3 — now open your new bot in Zalo and send it any message (e.g. "hi"). Waiting...',
   );
   let chatId = await deps.zalo.waitForChatId(token);
   if (!chatId) {
@@ -50,37 +89,50 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
       return { ok: false };
     }
   }
-  io.say("Chat detected.\n\nStep 3 — project details");
+  io.say("Chat detected.\n\nStep 4 — project details");
 
-  const name = ((await io.ask("Profile name [default]: ")).trim() || "default").replace(
-    /[^a-zA-Z0-9_.-]/g,
-    "-",
+  const nonEmpty = (v: string) => v.length > 0;
+  const trackerRepo = await askValid(
+    "Tracker repo (owner/name, where tickets live): ",
+    undefined,
+    nonEmpty,
+    "This is required.",
   );
-  const dir = profileDir(name, deps.env);
-  const secretsPath = join(dir, "secrets.env");
-  const configPath = join(dir, "vicrew.config.json");
-
-  if (existsSync(secretsPath)) {
-    const over = await io.ask(`${secretsPath} already exists. Overwrite it? [y/N]: `);
-    if (!yes(over)) {
-      io.say("Keeping the existing profile. Nothing was changed.");
-      return { ok: true, dir };
-    }
+  const reposRaw = await askValid(
+    "Code repos, comma separated (owner/name): ",
+    undefined,
+    (v) => v.split(",").some((s) => s.trim()),
+    "At least one repo is required.",
+  );
+  const branch = await askValid("Integration branch [develop]: ", "develop", nonEmpty, "This is required.");
+  const time = await askValid(
+    "Daily report time HH:MM [07:00]: ",
+    "07:00",
+    isValidTime,
+    "Use 24h HH:MM, for example 07:00.",
+  );
+  const tz = await askValid(
+    "Timezone [Asia/Ho_Chi_Minh]: ",
+    "Asia/Ho_Chi_Minh",
+    isValidTimezone,
+    "Use an IANA name, for example Asia/Ho_Chi_Minh.",
+  );
+  const language = await askValid(
+    "Report language vi/en [vi]: ",
+    "vi",
+    (v) => v === "vi" || v === "en",
+    "Type vi or en.",
+  );
+  if (!trackerRepo || !reposRaw || !branch || !time || !tz || !language) {
+    io.say(
+      "Some answers were still invalid after several tries. Nothing was written; run `vicrew setup` again.",
+    );
+    return { ok: false };
   }
-
-  const trackerRepo = (await io.ask("Tracker repo (owner/name, where tickets live): ")).trim();
-  const repos = (await io.ask("Code repos, comma separated (owner/name): "))
+  const repos = reposRaw
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  const branch = (await io.ask("Integration branch [develop]: ")).trim() || "develop";
-  const time = (await io.ask("Daily report time HH:MM [07:00]: ")).trim() || "07:00";
-  const tz = (await io.ask("Timezone [Asia/Ho_Chi_Minh]: ")).trim() || "Asia/Ho_Chi_Minh";
-  const language = (await io.ask("Report language vi/en [vi]: ")).trim() || "vi";
-  if (!trackerRepo || repos.length === 0) {
-    io.say("Tracker repo and at least one code repo are required. Nothing was written.");
-    return { ok: false };
-  }
 
   const test = await deps
     .makeNotifier(token, chatId)
@@ -108,7 +160,7 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
 
   if (yes(await io.ask("Install the background service (launchd) so vicrew runs by itself? [y/N]: "))) {
     await deps.installLaunchd(name);
-    io.say("Background service installed.");
+    io.say("Background service requested (see any error above).");
   } else {
     io.say(`Skipped. Start it later with: vicrew run --profile ${name}`);
   }

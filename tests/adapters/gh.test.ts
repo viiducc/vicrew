@@ -70,3 +70,38 @@ test("non-zero exit throws AdapterUnavailable without secrets", async () => {
     AdapterUnavailable,
   );
 });
+
+test("closed/merged queries filter server-side by date and never rely on the newest-100 window", async () => {
+  const seen: string[][] = [];
+  const rec: Runner = async (cmd) => {
+    seen.push(cmd);
+    return { code: 0, stdout: "[]", stderr: "" };
+  };
+  await new GithubTracker(rec, { repo: "o/r" }).listClosedSince("2026-12-12T05:00:00Z");
+  await new GithubVcs(rec, { repos: ["o/a"] }).listMergedSince("2026-12-12T05:00:00Z");
+  expect(seen[0]).toContain("closed:>=2026-12-12");
+  expect(seen[0]?.[seen[0].indexOf("--search") - 0]).toBe("--search");
+  expect(seen[1]).toContain("merged:>=2026-12-12");
+});
+
+test("open lists ask for up to 300 items, not gh's default window of 30 or the old 100", async () => {
+  const seen: string[][] = [];
+  const rec: Runner = async (cmd) => {
+    seen.push(cmd);
+    return { code: 0, stdout: "[]", stderr: "" };
+  };
+  await new GithubTracker(rec, { repo: "o/r" }).listOpen();
+  await new GithubVcs(rec, { repos: ["o/a"] }).listOpenPrs();
+  for (const c of seen) expect(c[c.indexOf("--limit") + 1]).toBe("300");
+});
+
+test("every gh call carries a timeout so a hung gh cannot block the daemon", async () => {
+  const opts: (number | undefined)[] = [];
+  const rec: Runner = async (_cmd, o) => {
+    opts.push(o?.timeoutMs);
+    return { code: 0, stdout: "[]", stderr: "" };
+  };
+  await new GithubTracker(rec, { repo: "o/r" }).listOpen();
+  await new GithubVcs(rec, { repos: ["o/a"] }).listOpenPrs();
+  expect(opts.every((t) => typeof t === "number" && t > 0 && t <= 120_000)).toBe(true);
+});

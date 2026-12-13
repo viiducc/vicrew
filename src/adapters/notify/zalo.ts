@@ -12,13 +12,20 @@ export function splitMessage(text: string, max = MAX): string[] {
     open = false;
   };
   for (const line of text.split("\n")) {
-    const chars = [...line];
-    if (chars.length > max) {
+    if (line.length > max) {
       flush();
-      for (let i = 0; i < chars.length; i += max) parts.push(chars.slice(i, i + max).join(""));
+      let piece = "";
+      for (const ch of line) {
+        if (piece.length + ch.length > max) {
+          parts.push(piece);
+          piece = "";
+        }
+        piece += ch;
+      }
+      if (piece) parts.push(piece);
       continue;
     }
-    if (open && [...cur].length + 1 + chars.length > max) flush();
+    if (open && cur.length + 1 + line.length > max) flush();
     cur = open ? `${cur}\n${line}` : line;
     open = true;
   }
@@ -51,9 +58,18 @@ export class ZaloNotifier implements Notifier {
           body: JSON.stringify({ chat_id: this.chatId, text: part }),
           signal: AbortSignal.timeout(20_000),
         });
-        if (!res.ok) {
-          const body = await res.text().catch(() => "");
+        const body = await res.text().catch(() => "");
+        if (!res.ok)
           return { ok: false, error: this.redact(`zalo HTTP ${res.status}: ${body.slice(0, 200)}`) };
+        try {
+          const j = JSON.parse(body) as { ok?: boolean; description?: string; error_code?: number };
+          if (j.ok === false)
+            return {
+              ok: false,
+              error: this.redact(`zalo error ${j.error_code ?? "?"}: ${j.description ?? "unknown"}`),
+            };
+        } catch {
+          /* a non-JSON 2xx body is treated as delivered */
         }
       }
       return { ok: true };

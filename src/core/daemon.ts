@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NoopVisual } from "../adapters/visual/noop";
 import type { Visual } from "../adapters/visual/types";
@@ -15,15 +15,36 @@ function alive(pid: number): boolean {
   }
 }
 
-export function acquireLock(dir: string, pid = process.pid): boolean {
+/** True when the process with this pid looks like a vicrew daemon (guards against pid reuse after a reboot). */
+function looksLikeVicrew(pid: number): boolean {
+  const r = Bun.spawnSync(["ps", "-p", String(pid), "-o", "command="]);
+  return r.exitCode === 0 && /vicrew|cli\.ts/.test(r.stdout.toString());
+}
+
+export function acquireLock(
+  dir: string,
+  pid = process.pid,
+  isVicrew: (pid: number) => boolean = looksLikeVicrew,
+): boolean {
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "vicrew.pid");
   if (existsSync(file)) {
     const other = Number(readFileSync(file, "utf8").trim());
-    if (Number.isInteger(other) && other > 0 && alive(other)) return false;
+    const heldByOther =
+      Number.isInteger(other) && other > 0 && other !== pid && alive(other) && isVicrew(other);
+    if (heldByOther) return false;
   }
   writeFileSync(file, String(pid));
   return true;
+}
+
+export function releaseLock(dir: string, pid = process.pid): void {
+  const file = join(dir, "vicrew.pid");
+  try {
+    if (Number(readFileSync(file, "utf8").trim()) === pid) rmSync(file);
+  } catch {
+    /* nothing to release */
+  }
 }
 
 export type DaemonDeps = {
@@ -36,34 +57,71 @@ export type DaemonDeps = {
   sleep?: (ms: number) => Promise<void>;
   signal?: AbortSignal;
   log?: (msg: string) => void;
+  reportTimeoutMs?: number;
 };
 
 const TICK_MS = 60_000;
+const BACKOFF_MS = [5 * 60_000, 15 * 60_000]; // after failure 1 and 2; failure 3 gives up for the day
+const MAX_ATTEMPTS = 3;
+
+type FailState = { date: string; n: number; nextAt: number; gaveUp: boolean };
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, rej) => {
+    timer = setTimeout(() => rej(new Error(`report timed out after ${ms} ms`)), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+}
 
 export async function runDaemon(d: DaemonDeps): Promise<void> {
   const now = d.now ?? Date.now;
   const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const visual = d.visual ?? new NoopVisual();
   const log = d.log ?? ((m: string) => console.log(`${new Date().toISOString()} ${m}`));
+  const timeoutMs = d.reportTimeoutMs ?? 300_000;
 
   while (!d.signal?.aborted) {
-    const t = now();
-    const due = shouldSendDailyReport(t, {
-      tz: d.profile.timezone,
-      time: d.profile.report.time,
-      ...(d.store.getKv("lastReportDate") ? { lastSentDate: d.store.getKv("lastReportDate") as string } : {}),
-    });
-    if (due) {
-      visual.setState("reporter", "working", "daily report");
-      try {
-        await d.sendReport();
-        d.store.setKv("lastReportDate", localDate(t, d.profile.timezone));
-        visual.setState("reporter", "idle");
-        log("daily report sent");
-      } catch (e) {
-        visual.setState("reporter", "blocked", "daily report failed");
-        log(`daily report failed: ${e instanceof Error ? e.message : String(e)}`);
+    try {
+      const t = now();
+      const today = localDate(t, d.profile.timezone);
+      const lastSent = d.store.getKv("lastReportDate");
+      const due = shouldSendDailyReport(t, {
+        tz: d.profile.timezone,
+        time: d.profile.report.time,
+        ...(lastSent ? { lastSentDate: lastSent } : {}),
+      });
+      const raw = d.store.getKv("report:fail");
+      const fail: FailState =
+        raw && (JSON.parse(raw) as FailState).date === today
+          ? (JSON.parse(raw) as FailState)
+          : { date: today, n: 0, nextAt: 0, gaveUp: false };
+
+      if (due && !fail.gaveUp && t >= fail.nextAt) {
+        visual.setState("reporter", "working", "daily report");
+        try {
+          await withTimeout(d.sendReport(), timeoutMs);
+          d.store.setKv("lastReportDate", today);
+          d.store.setKv("report:fail", "");
+          visual.setState("reporter", "idle");
+          log("daily report sent");
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          fail.n += 1;
+          visual.setState("reporter", "blocked", "daily report failed");
+          if (fail.n >= MAX_ATTEMPTS) {
+            fail.gaveUp = true;
+            d.store.addEvent({ ts: t, kind: "report_failed", detail: msg });
+            log(`daily report failed ${fail.n} times, giving up for ${today}: ${msg}`);
+          } else {
+            fail.nextAt = t + (BACKOFF_MS[fail.n - 1] ?? BACKOFF_MS[BACKOFF_MS.length - 1] ?? 0);
+            log(`daily report failed (attempt ${fail.n}), retrying later: ${msg}`);
+          }
+          d.store.setKv("report:fail", JSON.stringify(fail));
+        }
       }
+    } catch (e) {
+      log(`daemon tick error: ${e instanceof Error ? e.message : String(e)}`);
     }
     await sleep(TICK_MS);
   }

@@ -18,7 +18,7 @@ type GhIssue = {
 };
 
 export async function ghJson<T>(run: Runner, what: string, args: string[]): Promise<T> {
-  const r = await run(["gh", ...args]);
+  const r = await run(["gh", ...args], { timeoutMs: 60_000 });
   if (r.code !== 0) throw new AdapterUnavailable(what, r.stderr || `exit ${r.code}`);
   try {
     return JSON.parse(r.stdout) as T;
@@ -44,7 +44,7 @@ export class GithubTracker implements Tracker {
     };
   }
 
-  private async list(state: "open" | "closed"): Promise<Item[]> {
+  private async list(state: "open" | "closed", search?: string): Promise<Item[]> {
     const rows = await ghJson<GhIssue[]>(this.run, "tracker", [
       "issue",
       "list",
@@ -52,10 +52,11 @@ export class GithubTracker implements Tracker {
       this.o.repo,
       "--state",
       state,
+      ...(search ? ["--search", search] : []),
       "--json",
       "number,title,url,labels,updatedAt,closedAt",
       "--limit",
-      "100",
+      "300",
     ]);
     return rows.map((r) => this.map(r));
   }
@@ -66,6 +67,8 @@ export class GithubTracker implements Tracker {
 
   async listClosedSince(iso: string): Promise<Item[]> {
     const since = Date.parse(iso);
-    return (await this.list("closed")).filter((i) => i.closedAt && Date.parse(i.closedAt) >= since);
+    return (await this.list("closed", `closed:>=${iso.slice(0, 10)}`)).filter(
+      (i) => i.closedAt && Date.parse(i.closedAt) >= since,
+    );
   }
 }

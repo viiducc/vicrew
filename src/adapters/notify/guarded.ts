@@ -1,36 +1,43 @@
 import { createHash } from "node:crypto";
 import type { Store } from "../../core/state";
 import type { Notifier } from "./types";
+import { splitMessage } from "./zalo";
 
 const DAY = 24 * 3600 * 1000;
+const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 
 export class GuardedNotifier implements Notifier {
   private now: () => number;
+  private split: (text: string) => string[];
 
   constructor(
     private inner: Notifier,
     private store: Store,
-    private o: { dailyCap: number; now?: () => number },
+    private o: { dailyCap: number; now?: () => number; split?: (text: string) => string[] },
   ) {
     this.now = o.now ?? Date.now;
+    this.split = o.split ?? ((t) => splitMessage(t));
   }
 
+  /** Sends part by part. A part sent in the last 24h is skipped, so a retry after a partial failure resumes where it stopped. */
   async send(text: string): Promise<{ ok: boolean; error?: string }> {
-    const now = this.now();
-    const sentKey = `notify:sent:${createHash("sha256").update(text).digest("hex")}`;
-    const last = Number(this.store.getKv(sentKey) ?? "0");
-    if (last > 0 && now - last < DAY) return { ok: true };
+    for (const part of this.split(text)) {
+      if (part.trim() === "") continue;
+      const now = this.now();
+      const sentKey = `notify:sent:${hash(part)}`;
+      const last = Number(this.store.getKv(sentKey) ?? "0");
+      if (last > 0 && now - last < DAY) continue;
 
-    const countKey = `notify:count:${new Date(now).toISOString().slice(0, 10)}`;
-    const count = Number(this.store.getKv(countKey) ?? "0");
-    if (count >= this.o.dailyCap)
-      return { ok: false, error: `daily cap of ${this.o.dailyCap} messages reached` };
+      const countKey = `notify:count:${new Date(now).toISOString().slice(0, 10)}`;
+      const count = Number(this.store.getKv(countKey) ?? "0");
+      if (count >= this.o.dailyCap)
+        return { ok: false, error: `daily cap of ${this.o.dailyCap} messages reached` };
 
-    const r = await this.inner.send(text);
-    if (r.ok) {
+      const r = await this.inner.send(part);
+      if (!r.ok) return r;
       this.store.setKv(sentKey, String(now));
       this.store.setKv(countKey, String(count + 1));
     }
-    return r;
+    return { ok: true };
   }
 }

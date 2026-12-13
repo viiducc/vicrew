@@ -27,7 +27,9 @@ export function renderPlist(o: PlistOpts): string {
     <key>PATH</key><string>${o.home}/.local/bin:${o.home}/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
     <key>HOME</key><string>${o.home}</string>
   </dict>
-  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>300</integer>
   <key>StandardOutPath</key><string>${o.logDir}/vicrew.log</string>
   <key>StandardErrorPath</key><string>${o.logDir}/vicrew.err</string>
 </dict></plist>
@@ -35,7 +37,7 @@ export function renderPlist(o: PlistOpts): string {
 }
 
 export async function installLaunchd(
-  o: PlistOpts & { runner: Runner; agentsDir?: string; uid?: number },
+  o: PlistOpts & { runner: Runner; agentsDir?: string; uid?: number; sleep?: (ms: number) => Promise<void> },
 ): Promise<{ ok: boolean; error?: string }> {
   const dir = o.agentsDir ?? join(o.home, "Library", "LaunchAgents");
   mkdirSync(dir, { recursive: true });
@@ -43,7 +45,14 @@ export async function installLaunchd(
   const file = join(dir, `${o.label}.plist`);
   writeFileSync(file, renderPlist(o));
   const uid = o.uid ?? process.getuid?.() ?? 501;
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   await o.runner(["launchctl", "bootout", `gui/${uid}/${o.label}`]); // replace an older copy, ignore failure
-  const r = await o.runner(["launchctl", "bootstrap", `gui/${uid}`, file]);
-  return r.code === 0 ? { ok: true } : { ok: false, error: r.stderr.trim() || `launchctl exit ${r.code}` };
+  let last = "";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await sleep(1000); // bootout is asynchronous: give it a moment
+    const r = await o.runner(["launchctl", "bootstrap", `gui/${uid}`, file]);
+    if (r.code === 0) return { ok: true };
+    last = r.stderr.trim() || `launchctl exit ${r.code}`;
+  }
+  return { ok: false, error: last };
 }

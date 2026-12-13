@@ -9,9 +9,9 @@ import { installOffice } from "./adapters/visual/office";
 import { runDoctor, runReport } from "./core/commands";
 import { compose } from "./core/compose";
 import { loadProfile, loadSecrets } from "./core/config";
-import { acquireLock, runDaemon } from "./core/daemon";
+import { acquireLock, releaseLock, runDaemon } from "./core/daemon";
 import { generateReport } from "./core/generate";
-import { profileDir } from "./core/paths";
+import { isValidProfileName, profileDir } from "./core/paths";
 import { installLaunchd } from "./init/launchd";
 import { runSetup } from "./init/setup";
 import { runWizard } from "./init/wizard";
@@ -38,9 +38,16 @@ function officeInstall() {
 async function setupCommand(): Promise<number> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   // EOF on stdin (closed pipe, Ctrl-D) counts as an empty answer instead of hanging forever.
+  let closed = false;
+  const waiting: ((v: string) => void)[] = [];
+  rl.once("close", () => {
+    closed = true;
+    for (const w of waiting.splice(0)) w("");
+  });
   const ask = (q: string) =>
     new Promise<string>((resolve) => {
-      rl.once("close", () => resolve(""));
+      if (closed) return resolve("");
+      waiting.push(resolve);
       rl.question(q).then(resolve, () => resolve(""));
     });
   const io = { ask, say: (s: string) => console.log(s) };
@@ -96,6 +103,10 @@ export async function main(argv: string[]): Promise<number> {
     return i >= 0 ? rest[i + 1] : undefined;
   };
   const name = opt("profile") ?? process.env.VICREW_PROFILE ?? "default";
+  if (!isValidProfileName(name)) {
+    console.error(`vicrew: invalid profile name "${name}" (use letters, digits, - or _).`);
+    return 1;
+  }
   const dir = profileDir(name);
   const configPath = join(dir, "vicrew.config.json");
   const secretsPath = join(dir, "secrets.env");
@@ -128,8 +139,25 @@ export async function main(argv: string[]): Promise<number> {
       console.error(`No profile at ${configPath}. Run \`vicrew setup\` first.`);
       return 1;
     }
-    const profile = loadProfile(configPath);
+    let profile: ReturnType<typeof loadProfile>;
+    try {
+      profile = loadProfile(configPath);
+    } catch (e) {
+      console.error(
+        `vicrew: config error in ${configPath}: ${(e instanceof Error ? e.message : String(e)).split("\n").join(" | ")}\nRun \`vicrew doctor --profile ${name}\` for details.`,
+      );
+      return 78;
+    }
     const secrets = existsSync(secretsPath) ? loadSecrets(secretsPath) : {};
+    if (cmd === "run") {
+      const missing = ["ZALO_BOT_TOKEN", "ZALO_CHAT_ID"].filter((k) => !secrets[k]);
+      if (missing.length) {
+        console.error(
+          `vicrew: missing secrets in ${secretsPath}: ${missing.join(", ")}\nRun \`vicrew setup --profile ${name}\` or \`vicrew doctor --profile ${name}\`.`,
+        );
+        return 78;
+      }
+    }
     const c = compose(profile, secrets, dir);
 
     if (cmd === "status") {
@@ -145,6 +173,9 @@ export async function main(argv: string[]): Promise<number> {
       console.error("another vicrew daemon is already running for this profile");
       return 1;
     }
+    const release = () => releaseLock(dir);
+    process.once("exit", release);
+    for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => process.exit(0));
     await runDaemon({
       profile,
       store: c.store,

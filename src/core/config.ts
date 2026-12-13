@@ -3,9 +3,24 @@ import { z } from "zod";
 
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "must be HH:MM");
 
+export function isValidTime(s: string): boolean {
+  return hhmm.safeParse(s).success;
+}
+
+export function isValidTimezone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const timezone = z.string().refine(isValidTimezone, "must be an IANA timezone such as Asia/Ho_Chi_Minh");
+
 export const ProfileSchema = z.object({
   name: z.string().min(1),
-  timezone: z.string().default("Asia/Ho_Chi_Minh"),
+  timezone: timezone.default("Asia/Ho_Chi_Minh"),
   language: z.enum(["vi", "en"]).default("vi"),
   report: z.object({ time: hhmm.default("07:00") }).default({ time: "07:00" }),
   notify: z

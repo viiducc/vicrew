@@ -17,7 +17,7 @@ export class GithubVcs implements Vcs {
     private o: { repos: string[] },
   ) {}
 
-  private async list(state: "open" | "merged"): Promise<Pr[]> {
+  private async list(state: "open" | "merged", search?: string): Promise<Pr[]> {
     const out: Pr[] = [];
     for (const repo of this.o.repos) {
       const rows = await ghJson<GhPr[]>(this.run, "vcs", [
@@ -27,10 +27,11 @@ export class GithubVcs implements Vcs {
         repo,
         "--state",
         state,
+        ...(search ? ["--search", search] : []),
         "--json",
         "number,title,url,isDraft,mergedAt,state",
         "--limit",
-        "100",
+        "300",
       ]);
       for (const r of rows) {
         out.push({
@@ -53,6 +54,8 @@ export class GithubVcs implements Vcs {
 
   async listMergedSince(iso: string): Promise<Pr[]> {
     const since = Date.parse(iso);
-    return (await this.list("merged")).filter((p) => p.mergedAt && Date.parse(p.mergedAt) >= since);
+    return (await this.list("merged", `merged:>=${iso.slice(0, 10)}`)).filter(
+      (p) => p.mergedAt && Date.parse(p.mergedAt) >= since,
+    );
   }
 }

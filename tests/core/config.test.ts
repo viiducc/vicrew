@@ -37,3 +37,17 @@ test("loadSecrets parses KEY=VALUE, ignores comments/blank, strips quotes", () =
 test("profileDir honours VICREW_HOME", () => {
   expect(profileDir("demo", { VICREW_HOME: "/x/y" })).toBe("/x/y/demo");
 });
+
+test("rejects an invalid IANA timezone (doctor must not call it valid)", () => {
+  for (const tz of ["GMT+7", "Asia/Hanoi_X", "nope"]) {
+    const p = join(tmp(), "c.json");
+    writeFileSync(p, JSON.stringify({ ...minimal, timezone: tz }));
+    expect(() => loadProfile(p)).toThrow(/timezone/);
+  }
+});
+
+test("isValidProfileName allows simple names only", async () => {
+  const { isValidProfileName } = await import("../../src/core/paths");
+  for (const ok of ["default", "shop", "my-proj_2"]) expect(isValidProfileName(ok)).toBe(true);
+  for (const bad of ["", ".", "..", "../x", "a/b", "-x", "a b"]) expect(isValidProfileName(bad)).toBe(false);
+});

@@ -5,15 +5,20 @@ import { join } from "node:path";
 import { loadProfile, loadSecrets } from "../../src/core/config";
 import { runWizard } from "../../src/init/wizard";
 
-function harness(o: { sendOk?: boolean; meOk?: boolean; answers: string[] }) {
-  const home = mkdtempSync(join(tmpdir(), "vicrew-w-"));
+function harness(o: { sendOk?: boolean; meOk?: boolean; answers: string[]; home?: string }) {
+  const home = o.home ?? mkdtempSync(join(tmpdir(), "vicrew-w-"));
   const said: string[] = [];
   const q = [...o.answers];
+  const asked: string[] = [];
   let installed = 0;
+  let getMeCalls = 0;
   const deps = {
     env: { VICREW_HOME: home },
     zalo: {
-      getMe: async () => (o.meOk === false ? { ok: false, error: "bad token" } : { ok: true }),
+      getMe: async () => {
+        getMeCalls++;
+        return o.meOk === false ? { ok: false, error: "bad token" } : { ok: true };
+      },
       waitForChatId: async () => "chat-1",
     },
     makeNotifier: () => ({
@@ -24,15 +29,18 @@ function harness(o: { sendOk?: boolean; meOk?: boolean; answers: string[] }) {
     },
   };
   const io = {
-    ask: async () => q.shift() ?? "",
+    ask: async (question: string) => {
+      asked.push(question);
+      return q.shift() ?? "";
+    },
     say: (s: string) => {
       said.push(s);
     },
   };
-  return { home, said, deps, io, installed: () => installed };
+  return { home, said, asked, deps, io, installed: () => installed, getMeCalls: () => getMeCalls };
 }
-// token, profile, tracker repo, vcs repos, integration branch, report time, timezone, language, install launchd?
-const ANSWERS = ["TOKEN-1", "demo", "o/ba", "o/app, o/api", "develop", "", "", "", "no"];
+// profile, token, tracker repo, code repos, integration branch, report time, timezone, language, install launchd?
+const ANSWERS = ["demo", "TOKEN-1", "o/ba", "o/app, o/api", "develop", "", "", "", "no"];
 
 test("wizard writes secrets.env (0600) and a config that passes loadProfile", async () => {
   const h = harness({ answers: ANSWERS });
@@ -61,15 +69,13 @@ test("wizard explains how to create the Zalo bot, step by step", async () => {
 
 test("wizard aborts without writing anything when the token is rejected", async () => {
   const h = harness({ answers: ANSWERS, meOk: false });
-  const r = await runWizard(h.io, h.deps);
-  expect(r.ok).toBe(false);
+  expect((await runWizard(h.io, h.deps)).ok).toBe(false);
   expect(existsSync(join(h.home, "demo"))).toBe(false);
 });
 
 test("wizard aborts without writing when the test message fails", async () => {
   const h = harness({ answers: ANSWERS, sendOk: false });
-  const r = await runWizard(h.io, h.deps);
-  expect(r.ok).toBe(false);
+  expect((await runWizard(h.io, h.deps)).ok).toBe(false);
   expect(existsSync(join(h.home, "demo", "secrets.env"))).toBe(false);
 });
 
@@ -82,14 +88,54 @@ test("wizard installs launchd only after an explicit yes", async () => {
   expect(yes.installed()).toBe(1);
 });
 
-test("wizard does not overwrite existing secrets without confirmation", async () => {
+test("an existing valid profile is detected first: no token prompt, nothing overwritten, ok", async () => {
   const h = harness({ answers: ANSWERS });
   await runWizard(h.io, h.deps);
   const file = join(h.home, "demo", "secrets.env");
   const before = readFileSync(file, "utf8");
-  // second run: after the profile name the wizard asks to overwrite; "" means no
-  const q2 = ["NEW-TOKEN", "demo", "", "o/ba", "o/app", "develop", "", "", "", "no"];
-  const r = await runWizard({ ask: async () => q2.shift() ?? "", say: () => {} }, h.deps);
-  expect(readFileSync(file, "utf8")).toBe(before);
+  const again = harness({ home: h.home, answers: ["demo", ""] }); // profile name, then "no" to redoing it
+  const r = await runWizard(again.io, again.deps);
   expect(r.ok).toBe(true);
+  expect(again.getMeCalls()).toBe(0);
+  expect(again.asked.some((q) => /token/i.test(q))).toBe(false);
+  expect(readFileSync(file, "utf8")).toBe(before);
+});
+
+test("invalid profile names are re-asked (no path escape)", async () => {
+  const h = harness({ answers: ["..", "demo", ...ANSWERS.slice(1)] });
+  const r = await runWizard(h.io, h.deps);
+  expect(r.ok).toBe(true);
+  expect(r.dir).toBe(join(h.home, "demo"));
+});
+
+test("invalid time, timezone and language are re-asked instead of written", async () => {
+  const h = harness({
+    answers: [
+      "demo",
+      "TOKEN-1",
+      "o/ba",
+      "o/app",
+      "develop",
+      "7:00",
+      "07:30",
+      "GMT+7",
+      "Asia/Tokyo",
+      "english",
+      "en",
+      "no",
+    ],
+  });
+  const r = await runWizard(h.io, h.deps);
+  expect(r.ok).toBe(true);
+  const p = loadProfile(join(h.home, "demo", "vicrew.config.json"));
+  expect(p.report.time).toBe("07:30");
+  expect(p.timezone).toBe("Asia/Tokyo");
+  expect(p.language).toBe("en");
+});
+
+test("a blank tracker repo is re-asked right away, keeping the token and chat id", async () => {
+  const h = harness({ answers: ["demo", "TOKEN-1", "", "o/ba", "o/app", "develop", "", "", "", "no"] });
+  const r = await runWizard(h.io, h.deps);
+  expect(r.ok).toBe(true);
+  expect(h.getMeCalls()).toBe(1);
 });

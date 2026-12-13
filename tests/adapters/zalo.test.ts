@@ -69,3 +69,17 @@ test("send never posts an empty part", async () => {
   expect((await n.send("\n\n")).ok).toBe(true);
   expect(bodies).toEqual([]);
 });
+
+test("parts are measured in UTF-16 units (conservative for emoji)", () => {
+  for (const p of splitMessage("😀".repeat(2500))) expect(p.length).toBeLessThanOrEqual(2000);
+});
+
+test("HTTP 200 with ok:false in the JSON body is a failure", async () => {
+  const f = (async () =>
+    new Response(JSON.stringify({ ok: false, description: "chat not found", error_code: 400 }), {
+      status: 200,
+    })) as unknown as typeof fetch;
+  const r = await new ZaloNotifier({ token: "TKN-12345", chatId: "1", fetch: f }).send("hi");
+  expect(r.ok).toBe(false);
+  expect(r.error).toContain("chat not found");
+});

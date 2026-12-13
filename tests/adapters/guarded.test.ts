@@ -69,3 +69,29 @@ test("failed send is not recorded as sent (retry allowed) and does not use the c
   expect((await g.send("x")).ok).toBe(true);
   expect(sent).toEqual(["x"]);
 });
+
+test("multi-part: a failure after part 1 resumes at part 2 on retry (no duplicate part 1), and each part counts toward the cap", async () => {
+  const sent: string[] = [];
+  let failPart2 = true;
+  const inner: Notifier = {
+    async send(t) {
+      if (t === "part2" && failPart2) {
+        failPart2 = false;
+        return { ok: false, error: "down" };
+      }
+      sent.push(t);
+      return { ok: true };
+    },
+  };
+  const store = new Store(":memory:");
+  const g = new GuardedNotifier(inner, store, {
+    dailyCap: 20,
+    now: () => Date.UTC(2026, 11, 13),
+    split: () => ["part1", "part2", "part3"],
+  });
+  expect((await g.send("whole")).ok).toBe(false);
+  expect(sent).toEqual(["part1"]);
+  expect((await g.send("whole")).ok).toBe(true);
+  expect(sent).toEqual(["part1", "part2", "part3"]);
+  expect(store.getKv("notify:count:2026-12-13")).toBe("3");
+});
