@@ -1,0 +1,7 @@
+node_modules/
+.vicrew/
+secrets.env
+*.log
+evidence/
+.DS_Store
+dist/

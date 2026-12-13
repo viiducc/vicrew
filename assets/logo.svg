@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t">
+  <title id="t">vicrew logo: three agent blobs forming a V</title>
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FF4FA3"/>
+      <stop offset="0.5" stop-color="#FFD84A"/>
+      <stop offset="1" stop-color="#35E0F0"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="#0F0B24"/>
+  <path d="M68 84 L128 184 L188 84" fill="none" stroke="url(#g)" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+  <g>
+    <circle cx="68" cy="72" r="28" fill="#FF4FA3"/>
+    <circle cx="59" cy="70" r="4.5" fill="#0F0B24"/><circle cx="77" cy="70" r="4.5" fill="#0F0B24"/>
+    <circle cx="188" cy="72" r="28" fill="#35E0F0"/>
+    <circle cx="179" cy="70" r="4.5" fill="#0F0B24"/><circle cx="197" cy="70" r="4.5" fill="#0F0B24"/>
+    <circle cx="128" cy="188" r="28" fill="#FFD84A"/>
+    <circle cx="119" cy="186" r="4.5" fill="#0F0B24"/><circle cx="137" cy="186" r="4.5" fill="#0F0B24"/>
+    <path d="M120 198 Q128 205 136 198" fill="none" stroke="#0F0B24" stroke-width="3.5" stroke-linecap="round"/>
+  </g>
+</svg>
