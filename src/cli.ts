@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { ZaloNotifier } from "./adapters/notify/zalo";
+import { runReviewTick } from "./adapters/review/reviewer";
 import { renderCiWorkflow } from "./adapters/scan/ci";
 import { formatScan, runScan } from "./adapters/scan/run";
 import { formatSuggestions, suggestCi } from "./adapters/scan/suggest";
@@ -11,7 +12,7 @@ import { chooseVisual } from "./adapters/visual/choose";
 import { installOffice } from "./adapters/visual/office";
 import { runDoctor, runReport } from "./core/commands";
 import { compose } from "./core/compose";
-import { composeWork } from "./core/compose-work";
+import { composeReview, composeWork } from "./core/compose-work";
 import { loadProfile, loadSecrets } from "./core/config";
 import { acquireLock, releaseLock, runDaemon } from "./core/daemon";
 import { generateReport } from "./core/generate";
@@ -25,7 +26,7 @@ import { getMe, waitForChatId } from "./init/zalo-setup";
 import { bunRunner } from "./util/exec";
 
 const USAGE =
-  "usage: vicrew <setup|doctor|run|report|work|status|scan|templates|office install> [--profile <name>] [--dry-run]";
+  "usage: vicrew <setup|doctor|run|report|work|review|status|scan|templates|office install> [--profile <name>] [--dry-run]";
 
 function officeInstall() {
   const home = homedir();
@@ -201,7 +202,7 @@ export async function main(argv: string[]): Promise<number> {
     return r.ok ? 0 : 1;
   }
 
-  if (cmd === "report" || cmd === "run" || cmd === "status" || cmd === "work") {
+  if (cmd === "report" || cmd === "run" || cmd === "status" || cmd === "work" || cmd === "review") {
     if (!existsSync(configPath)) {
       console.error(`No profile at ${configPath}. Run \`vicrew setup\` first.`);
       return 1;
@@ -226,6 +227,17 @@ export async function main(argv: string[]): Promise<number> {
       }
     }
     const c = compose(profile, secrets, dir);
+    if (cmd === "review") {
+      if (!profile.reviewer.enabled) {
+        console.error(
+          `Reviewer is off for profile "${name}". Set "reviewer": { "enabled": true } in ${configPath}.`,
+        );
+        return 0;
+      }
+      const visual = chooseVisual({ isTTY: Boolean(process.stdout.isTTY), env: process.env });
+      await runReviewTick(composeReview(profile, c, visual, console.log));
+      return 0;
+    }
     if (cmd === "work") {
       if (!profile.work.enabled) {
         console.error(
@@ -272,6 +284,20 @@ export async function main(argv: string[]): Promise<number> {
                 ),
               ),
             workEveryTicks: Math.max(1, Math.round(profile.work.pollSeconds / 60)),
+          }
+        : {}),
+      ...(profile.reviewer.enabled
+        ? {
+            review: () =>
+              runReviewTick(
+                composeReview(
+                  profile,
+                  c,
+                  chooseVisual({ isTTY: Boolean(process.stdout.isTTY), env: process.env }),
+                  console.log,
+                ),
+              ),
+            reviewEveryTicks: Math.max(1, Math.round(profile.reviewer.pollSeconds / 60)),
           }
         : {}),
       sendReport: async () => {

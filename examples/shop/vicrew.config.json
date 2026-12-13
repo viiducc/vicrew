@@ -39,5 +39,13 @@
       "marker": "<!-- review-bot -->"
     },
     "extraDeny": []
+  },
+  "reviewer": {
+    "enabled": false,
+    "blockOn": "medium",
+    "approve": true,
+    "autoMerge": "off",
+    "skipLabels": ["wip", "no-auto-merge", "human-review"],
+    "rubric": "Money amounts use integer minor units. New endpoints need tests."
   }
 }

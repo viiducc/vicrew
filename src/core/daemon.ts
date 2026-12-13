@@ -60,6 +60,8 @@ export type DaemonDeps = {
   reportTimeoutMs?: number;
   work?: () => Promise<void>;
   workEveryTicks?: number;
+  review?: () => Promise<void>;
+  reviewEveryTicks?: number;
 };
 
 const TICK_MS = 60_000;
@@ -131,6 +133,13 @@ export async function runDaemon(d: DaemonDeps): Promise<void> {
         await d.work();
       } catch (e) {
         log(`work tick error: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    if (d.review && tick % (d.reviewEveryTicks ?? 2) === 0) {
+      try {
+        await d.review();
+      } catch (e) {
+        log(`review tick error: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
     tick++;

@@ -70,6 +70,28 @@ export const ProfileSchema = z.object({
       review: {},
       extraDeny: [],
     }),
+  reviewer: z
+    .object({
+      enabled: z.boolean().default(false),
+      pollSeconds: z.number().int().min(60).default(120),
+      blockOn: z.enum(["critical", "high", "medium", "low"]).default("medium"),
+      approve: z.boolean().default(true),
+      autoMerge: z.enum(["off", "squash"]).default("off"),
+      skipLabels: z.array(z.string()).default(["wip", "no-auto-merge", "human-review"]),
+      marker: z.string().min(1).default("<!-- vicrew-review -->"),
+      rubric: z.string().optional(),
+      maxDiffBytes: z.number().int().positive().default(120000),
+    })
+    .default({
+      enabled: false,
+      pollSeconds: 120,
+      blockOn: "medium",
+      approve: true,
+      autoMerge: "off",
+      skipLabels: ["wip", "no-auto-merge", "human-review"],
+      marker: "<!-- vicrew-review -->",
+      maxDiffBytes: 120000,
+    }),
   vcs: z.object({
     type: z.literal("github"),
     repos: z.array(z.string().min(1)).min(1),

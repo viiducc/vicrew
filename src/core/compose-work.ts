@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { ClaudeReviewer, type ReviewDeps } from "../adapters/review/reviewer";
 import { formatScan, runScan } from "../adapters/scan/run";
 import { GithubPrSource } from "../adapters/vcs/prs";
 import type { Visual } from "../adapters/visual/types";
@@ -21,8 +22,14 @@ export function composeWork(
 ): WorkDeps {
   const sec = profile.security;
   const scanOn = (sec.mode === "local" || sec.mode === "both") && sec.tools.length > 0;
+  // the work loop reads verdicts with the same marker the built-in reviewer writes, unless the profile sets one
+  const marker =
+    profile.work.review.marker ?? (profile.reviewer.enabled ? profile.reviewer.marker : undefined);
+  const effective = marker
+    ? { ...profile, work: { ...profile.work, review: { ...profile.work.review, marker } } }
+    : profile;
   return {
-    profile,
+    profile: effective,
     store: c.store,
     runner,
     notifier: c.notifier,
@@ -37,6 +44,25 @@ export function composeWork(
     },
     signals: () => collectSignals(runner, { trackerRepo: profile.tracker.repo, repos: profile.vcs.repos }),
     knowledge: new Knowledge(join(dir, "knowledge")),
+    now: Date.now,
+    log,
+  };
+}
+
+export function composeReview(
+  profile: Profile,
+  c: Composed,
+  visual: Visual,
+  log: (m: string) => void,
+  runner: Runner = bunRunner,
+): ReviewDeps {
+  return {
+    profile,
+    store: c.store,
+    runner,
+    reviewer: new ClaudeReviewer(runner),
+    notifier: c.notifier,
+    visual,
     now: Date.now,
     log,
   };

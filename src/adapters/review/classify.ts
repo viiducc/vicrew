@@ -3,9 +3,9 @@ export type Comment = { body: string; createdAt: string };
 export type Patterns = { pass: string; blocked: string; needsHuman: string };
 
 export const DEFAULT_PATTERNS: Patterns = {
-  pass: "APPROVED|LGTM|\\bPASS(ED)?\\b|✅",
-  blocked: "BLOCK|CHANGES REQUESTED|REQUEST(ED)? CHANGES|❌",
-  needsHuman: "NEEDS? (A )?HUMAN|HUMAN (TO )?(MERGE|REVIEW)|MANUAL",
+  pass: "APPROVED|LGTM|\\bPASS(ED)?\\b|ĐẠT|✅",
+  blocked: "BLOCK|CHẶN|CHANGES REQUESTED|REQUEST(ED)? CHANGES|❌",
+  needsHuman: "NEEDS? (A )?HUMAN|HUMAN (TO )?(MERGE|REVIEW)|MANUAL|CẦN NGƯỜI",
 };
 
 export function classifyReview(

@@ -56,6 +56,21 @@ Authority is enforced in code (`src/core/guard.ts`) on every command the loop it
 
 Run one tick by hand with `vicrew work`. Lessons land in `~/.vicrew/<profile>/knowledge/` as markdown (Situation, Lesson, Evidence) with a rebuildable SQLite FTS5 index, and are searched before each new task. They stay local until you decide otherwise.
 
+## Reviewer bot (off by default)
+Turn on with `"reviewer": { "enabled": true }`. When an MR appears, or gets a new commit, the reviewer reads its diff, asks `claude -p` for findings, and posts one comment: a marker, a verdict headline (`✅ ĐẠT` / `⛔ CHẶN MERGE` / `🙋 CẦN NGƯỜI XỬ LÝ`, or the English equivalents) and the findings by severity. The **verdict is computed by code, not by the model**:
+
+| Situation | Verdict | What happens |
+|---|---|---|
+| nothing at or above `blockOn` (default `medium`) | approved | comment, plus `gh pr review --approve` if `approve` is true |
+| any finding at or above `blockOn` | block merge | comment only; the work loop starts a fix round |
+| conflicts, diff over `maxDiffBytes`, or the review failed 3 times | needs a human | comment, you are told on Zalo |
+
+- Drafts and MRs labelled `wip`, `no-auto-merge` or `human-review` (`skipLabels`) are skipped. Each commit is reviewed once; polling is a cheap `gh pr list` and the model runs only for new heads.
+- GitHub refuses to approve your own MR, so when the crew and the reviewer share one account the comment verdict is what counts; the failed approve is logged, nothing breaks.
+- **Auto-merge is separate and off** (`"autoMerge": "squash"` to enable). Even then it merges only an approved, conflict-free MR whose base is the integration branch, never a promotion MR (head `develop`/`staging`/`main`), never with `--admin`. The reviewer has its own command allowlist; the crew's work loop still can never merge.
+- Put your team's rules in `reviewer.rubric`. The diff is treated as untrusted data and the prompt tells the model to ignore instructions inside it, but a model can still be fooled: keep auto-merge off unless CI and the security scan also gate your repo.
+- Run one pass by hand with `vicrew review`.
+
 ## Message templates
 `vicrew templates` prints every message the crew can send (daily report, MR opened, review passed or blocked, build failed, ticket started/done/blocked, security findings, idle work, weekly summary, alert) in Vietnamese or English (`--lang en`). All fit Zalo's 2000-character limit.
 

@@ -41,3 +41,13 @@ test("custom patterns (e.g. another language) override the defaults", () => {
   });
   expect(r.verdict).toBe("blocked");
 });
+
+test("Vietnamese verdict headlines are understood by default", () => {
+  const v = (t: string) =>
+    classifyReview([{ body: `<!-- review-bot -->\n${t}`, createdAt: "2026-01-02T00:00:00Z" }], {
+      marker: "<!-- review-bot -->",
+    }).verdict;
+  expect(v("ĐẠT")).toBe("pass");
+  expect(v("CHẶN MERGE")).toBe("blocked");
+  expect(v("ĐẠT — CẦN NGƯỜI MERGE")).toBe("needs-human");
+});
