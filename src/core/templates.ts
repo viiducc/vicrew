@@ -1,4 +1,5 @@
-import { bullet, capList, type Lang, shortRepo, truncate } from "./format";
+import type { InboxEvent } from "./events/types";
+import { bullet, capList, cleanLine, type Lang, shortRepo, truncate } from "./format";
 import { renderReport } from "./report";
 
 const L = <A>(lang: Lang, vi: A, en: A): A => (lang === "vi" ? vi : en);
@@ -137,6 +138,59 @@ export function renderAlert(a: { what: string; action: string }, lang: Lang): st
   ].join("\n");
 }
 
+/** One card for the events of one ticket or PR. `summary` is already plain text. */
+export function renderEvent(
+  g: { events: InboxEvent[]; summary: string; excerpt: boolean },
+  lang: Lang,
+): string {
+  const { events } = g;
+  const newest = events.reduce((a, b) => (Date.parse(b.createdAt) > Date.parse(a.createdAt) ? b : a));
+  const opened = events.find((e) => e.kind === "ticket_opened");
+  const state = (["changes_requested", "approved"] as const).find((s) =>
+    events.some((e) => e.reviewState === s),
+  );
+  const icon = state === "changes_requested" ? "⛔" : state === "approved" ? "✅" : opened ? "🆕" : "💬";
+  const did =
+    state === "changes_requested"
+      ? L(lang, "yêu cầu sửa", "requested changes")
+      : state === "approved"
+        ? L(lang, "đã duyệt", "approved")
+        : opened
+          ? L(lang, "mở ticket", "opened a ticket")
+          : L(lang, "bình luận", "commented");
+  const { shown, more } = capList([...new Set(events.map((e) => e.author))], 3);
+  const who = shown.join(", ") + (more ? ` +${more}` : "");
+  const what =
+    events.length === 1 ? `${who} ${did}` : `${who}: ${events.length} ${L(lang, "cập nhật", "updates")}`;
+  const title = opened ? cleanLine(opened.title, 100) : "";
+  return [
+    `${icon} ${shortRepo(newest.repo)}#${newest.number} · ${what}`,
+    ...(title ? [title] : []),
+    ...(g.summary ? [`${g.excerpt ? L(lang, "Trích: ", "Excerpt: ") : ""}${g.summary}`] : []),
+    newest.url,
+  ].join("\n");
+}
+
+/** Many events in one message; each group is one ticket or PR. */
+export function renderEventDigest(groups: InboxEvent[][], lang: Lang): string {
+  const total = groups.reduce((n, g) => n + g.length, 0);
+  const { shown, more } = capList(groups, 10);
+  return [
+    `🗂️ ${total} ${L(lang, "cập nhật ở", total === 1 ? "update in" : "updates in")} ${groups.length} ${L(lang, "nơi", groups.length === 1 ? "place" : "places")}`,
+    ...shown.flatMap(([e, ...rest]) =>
+      e
+        ? [
+            bullet(
+              `${shortRepo(e.repo)}#${e.number} (${rest.length + 1}) ${cleanLine(e.title, 60)}`.trimEnd(),
+              0,
+            ),
+          ]
+        : [],
+    ),
+    ...(more ? [L(lang, `…và ${more} mục nữa`, `…and ${more} more`)] : []),
+  ].join("\n");
+}
+
 export const TEMPLATE_NAMES = [
   "daily",
   "mr-opened",
@@ -150,9 +204,23 @@ export const TEMPLATE_NAMES = [
   "idle",
   "weekly",
   "alert",
+  "event",
+  "event-digest",
 ] as const;
 export type TemplateName = (typeof TEMPLATE_NAMES)[number];
 
+const sampleEvent: InboxEvent = {
+  key: "comment:1",
+  kind: "pr_comment",
+  repo: "acme/shop-web",
+  number: 128,
+  title: "feat: apply discount on checkout",
+  url: "https://github.com/acme/shop-web/pull/128#issuecomment-1",
+  author: "lan",
+  authorIsBot: false,
+  body: "",
+  createdAt: "2026-12-13T00:00:00Z",
+};
 const pr = {
   repo: "acme/shop-web",
   number: 128,
@@ -294,6 +362,27 @@ export const SAMPLES: Record<TemplateName, (lang: Lang) => string> = {
   alert: (lang) =>
     renderAlert(
       { what: "GitHub CLI is not logged in; reports are incomplete.", action: "Run: gh auth login" },
+      lang,
+    ),
+  event: (lang) =>
+    renderEvent(
+      {
+        events: [sampleEvent],
+        summary: L(
+          lang,
+          "Tổng tiền sai khi có giảm giá, cần sửa trước khi merge.",
+          "The total is wrong with a discount; fix it before merging.",
+        ),
+        excerpt: false,
+      },
+      lang,
+    ),
+  "event-digest": (lang) =>
+    renderEventDigest(
+      [
+        [sampleEvent, sampleEvent, sampleEvent],
+        [{ ...sampleEvent, repo: "acme/shop-tickets", number: 51, title: "Stock-in totals do not add up" }],
+      ],
       lang,
     ),
 };

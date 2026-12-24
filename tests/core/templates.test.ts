@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
+import type { InboxEvent } from "../../src/core/events/types";
 import { capList, shortRepo, truncate } from "../../src/core/format";
 import {
   renderBuildStatus,
+  renderEvent,
+  renderEventDigest,
   renderMrOpened,
   renderReviewResult,
   renderTicketUpdate,
@@ -74,4 +77,96 @@ test("MR opened shows the QA result when verification ran", () => {
   expect(
     renderMrOpened({ repo: "o/a", number: 1, title: "t", url: "u", scan: "pass", verify: "off" }, "en"),
   ).not.toContain("QA:");
+});
+
+const event = (over: Partial<InboxEvent> = {}): InboxEvent => ({
+  key: "comment:1",
+  kind: "pr_comment",
+  repo: "acme/shop-web",
+  number: 42,
+  title: "Discount on checkout",
+  url: "https://github.com/acme/shop-web/pull/42#issuecomment-1",
+  author: "Lan",
+  authorIsBot: false,
+  body: "b",
+  createdAt: "2026-01-01T00:00:00Z",
+  ...over,
+});
+const review = (reviewState: InboxEvent["reviewState"], over: Partial<InboxEvent> = {}) =>
+  event({ kind: "review_submitted", reviewState, ...over });
+const ticket = (over: Partial<InboxEvent> = {}) =>
+  event({ kind: "ticket_opened", repo: "acme/shop-tickets", number: 51, title: "Total is wrong", ...over });
+
+test("event card: exact text of a comment", () => {
+  const summary = "Tổng tiền sai khi có giảm giá, cần sửa trước khi merge.";
+  expect(renderEvent({ events: [event()], summary, excerpt: false }, "vi")).toBe(
+    "💬 shop-web#42 · Lan bình luận\nTổng tiền sai khi có giảm giá, cần sửa trước khi merge.\nhttps://github.com/acme/shop-web/pull/42#issuecomment-1",
+  );
+  expect(renderEvent({ events: [event()], summary: "Start of it", excerpt: true }, "vi")).toContain(
+    "\nTrích: Start of it\n",
+  );
+  expect(renderEvent({ events: [event()], summary: "Start of it", excerpt: true }, "en")).toContain(
+    "\nExcerpt: Start of it\n",
+  );
+});
+
+test("event card: the first line says what happened, in both languages", () => {
+  const three = [event(), event(), event({ author: "Minh" })];
+  const rows: [InboxEvent[], string, string][] = [
+    [[event()], "💬 shop-web#42 · Lan bình luận", "💬 shop-web#42 · Lan commented"],
+    [[ticket()], "🆕 shop-tickets#51 · Lan mở ticket", "🆕 shop-tickets#51 · Lan opened a ticket"],
+    [[review("approved")], "✅ shop-web#42 · Lan đã duyệt", "✅ shop-web#42 · Lan approved"],
+    [
+      [review("changes_requested")],
+      "⛔ shop-web#42 · Lan yêu cầu sửa",
+      "⛔ shop-web#42 · Lan requested changes",
+    ],
+    [[review("commented")], "💬 shop-web#42 · Lan bình luận", "💬 shop-web#42 · Lan commented"],
+    [three, "💬 shop-web#42 · Lan, Minh: 3 cập nhật", "💬 shop-web#42 · Lan, Minh: 3 updates"],
+    [
+      [review("changes_requested"), review("approved", { author: "Minh" }), event()],
+      "⛔ shop-web#42 · Lan, Minh: 3 cập nhật",
+      "⛔ shop-web#42 · Lan, Minh: 3 updates",
+    ],
+  ];
+  for (const [events, vi, en] of rows) {
+    const g = { events, summary: "s", excerpt: false };
+    expect(renderEvent(g, "vi").split("\n")[0]).toBe(vi);
+    expect(renderEvent(g, "en").split("\n")[0]).toBe(en);
+  }
+});
+
+test("event card: a ticket shows its title, an empty approval has no summary line, the link is the newest", () => {
+  const url = "https://github.com/acme/shop-tickets/issues/51";
+  const t = ticket({ title: "Total [wrong](https://evil.example)\nx", url });
+  expect(
+    renderEvent({ events: [t], summary: "", excerpt: false }, "en")
+      .split("\n")
+      .slice(1),
+  ).toEqual(["Total wrong x", url]);
+  expect(
+    renderEvent({ events: [t], summary: "Why", excerpt: false }, "en")
+      .split("\n")
+      .slice(1),
+  ).toEqual(["Total wrong x", "Why", url]);
+  expect(
+    renderEvent({ events: [review("approved")], summary: "", excerpt: false }, "en").split("\n"),
+  ).toHaveLength(2);
+  const newer = event({ createdAt: "2026-01-02T00:00:00Z", url: "https://x/newer" });
+  expect(renderEvent({ events: [newer, event()], summary: "s", excerpt: false }, "en")).toEndWith(
+    "\nhttps://x/newer",
+  );
+});
+
+test("event digest: counts, at most 10 lines, and the rest as a number", () => {
+  const groups = Array.from({ length: 12 }, (_, i) => [event({ number: i + 1 })]);
+  groups[0] = [event({ number: 1 }), event({ number: 1 }), event({ number: 1 })];
+  const vi = renderEventDigest(groups, "vi").split("\n");
+  expect(vi[0]).toBe("🗂️ 14 cập nhật ở 12 nơi");
+  expect(vi[1]).toBe("• shop-web#1 (3) Discount on checkout");
+  expect(vi).toHaveLength(12);
+  expect(vi.at(-1)).toBe("…và 2 mục nữa");
+  expect(renderEventDigest(groups, "en").split("\n")[0]).toBe("🗂️ 14 updates in 12 places");
+  const long = groups.map((g) => g.map((e) => ({ ...e, title: "x".repeat(500) })));
+  expect(renderEventDigest(long, "vi").length).toBeLessThan(2000);
 });

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { ClaudeSummarizer, cleanLine } from "../../src/adapters/summary/claude";
+import { ClaudeSummarizer } from "../../src/adapters/summary/claude";
+import { cleanLine } from "../../src/core/format";
 import type { Runner } from "../../src/util/exec";
 
 const LONG = `The discount is applied twice when the cart has a coupon. ${"More detail follows here. ".repeat(12)}`;
