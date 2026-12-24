@@ -6,7 +6,7 @@ import { renderAccess } from "../../src/core/access";
 import { loadProfile, loadSecrets } from "../../src/core/config";
 import { runWizard } from "../../src/init/wizard";
 
-function harness(o: { sendOk?: boolean; meOk?: boolean; answers: string[]; home?: string }) {
+function harness(o: { sendOk?: boolean; meOk?: boolean; answers: string[]; home?: string; chats?: string }) {
   const home = o.home ?? mkdtempSync(join(tmpdir(), "vicrew-w-"));
   const said: string[] = [];
   const q = [...o.answers];
@@ -22,6 +22,11 @@ function harness(o: { sendOk?: boolean; meOk?: boolean; answers: string[]; home?
       },
       waitForChatId: async () => "chat-1",
     },
+    discord: {
+      check: async () => ({ ok: true as const, invite: "https://discord.com/invite-link" }),
+      pair: async () => ({ ownerId: "9", channelId: "77" }),
+      send: async () => ({ ok: true }),
+    },
     makeNotifier: () => ({
       send: async () => (o.sendOk === false ? { ok: false, error: "nope" } : { ok: true }),
     }),
@@ -33,6 +38,7 @@ function harness(o: { sendOk?: boolean; meOk?: boolean; answers: string[]; home?
   const io = {
     ask: async (question: string) => {
       asked.push(question);
+      if (question.startsWith("Which chats?")) return o.chats ?? "";
       return q.shift() ?? "";
     },
     say: (s: string) => {
@@ -575,4 +581,30 @@ test("events: offered for read-only repos too", async () => {
   const h = harness({ answers: [...HEAD, "", "", "", "", "no", "off", "yes", ""] });
   await runWizard(h.io, h.deps);
   expect(cfgOf(h).events.enabled).toBe(true);
+});
+
+test("chats: Discord alone asks nothing about Zalo; both are saved together", async () => {
+  // profile, Discord token, act from chat?, then the project answers
+  const only = harness({ chats: "discord", answers: ["demo", "D-TOKEN", "y", ...ANSWERS.slice(2)] });
+  expect((await runWizard(only.io, only.deps)).ok).toBe(true);
+  expect(only.getMeCalls()).toBe(0);
+  expect(only.said.join("\n")).not.toContain("Zalo Bot Manager");
+  const dir = join(only.home, "demo");
+  expect(loadProfile(join(dir, "vicrew.config.json"))).toMatchObject({
+    notify: { channels: ["discord"] },
+    chat: { enabled: true },
+  });
+  expect(loadSecrets(join(dir, "secrets.env"))).toEqual({
+    DISCORD_BOT_TOKEN: "D-TOKEN",
+    DISCORD_OWNER_ID: "9",
+    DISCORD_CHANNEL_ID: "77",
+  });
+  const both = harness({
+    chats: "zalo, discord",
+    answers: ["demo", "TOKEN-1", "D-TOKEN", "", ...ANSWERS.slice(2)],
+  });
+  expect((await runWizard(both.io, both.deps)).ok).toBe(true);
+  const p = loadProfile(join(both.home, "demo", "vicrew.config.json"));
+  expect(p.notify.channels).toEqual(["zalo", "discord"]);
+  expect(p.chat.enabled).toBe(false);
 });

@@ -17,7 +17,7 @@ export async function runSetup(io: WizardIO, d: SetupDeps): Promise<{ ok: boolea
     steps.push({
       name: "wizard",
       status: "failed",
-      hint: "Setup was cancelled or Zalo rejected the details. Fix and re-run `vicrew setup`.",
+      hint: "Setup was cancelled or the chat rejected the details. Fix and re-run `vicrew setup`.",
     });
     return { ok: false, steps };
   }

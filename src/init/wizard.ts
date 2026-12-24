@@ -1,11 +1,13 @@
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Notifier } from "../adapters/notify/types";
+import type { ChannelName, Notifier } from "../adapters/notify/types";
 import { type Severity, TOOLS, type Tool } from "../adapters/scan/parse";
 import { INSTALL_HINT } from "../adapters/scan/run";
 import { type AccessLevel, type AccessTable, atLeast, levelOf, renderAccess, repoKey } from "../core/access";
 import { isValidTime, isValidTimezone, ProfileSchema } from "../core/config";
 import { isValidProfileName, profileDir } from "../core/paths";
+
+import { askDiscord, type DiscordSetup } from "./discord-setup";
 
 export type WizardIO = { ask(q: string): Promise<string>; say(s: string): void };
 export type WizardDeps = {
@@ -14,6 +16,7 @@ export type WizardDeps = {
     getMe(token: string): Promise<{ ok: boolean; error?: string }>;
     waitForChatId(token: string): Promise<string | undefined>;
   };
+  discord: DiscordSetup;
   makeNotifier(token: string, chatId: string): Notifier;
   installLaunchd(profile: string): Promise<void>;
   now?: () => number;
@@ -97,31 +100,66 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
     }
   }
 
-  io.say(ZALO_STEPS);
-  const token = (await io.ask("\nPaste the Bot Token: ")).trim();
-  if (!token) {
-    io.say("No token given. Nothing was written.");
-    return { ok: false };
-  }
-  const me = await deps.zalo.getMe(token);
-  if (!me.ok) {
-    io.say(`Zalo rejected this token (${me.error ?? "unknown error"}). Nothing was written.`);
-    return { ok: false };
-  }
-  io.say(
-    'Token accepted.\n\nStep 3 — now open your new bot in Zalo and send it any message (e.g. "hi"). Waiting...',
+  const chatNames = (v: string) => [
+    ...new Set(
+      v
+        .split(",")
+        .map((x) => x.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
+  const chats = await askValid(
+    "Which chats? zalo, discord (comma separated for both) [zalo]: ",
+    "zalo",
+    (v) => chatNames(v).length > 0 && chatNames(v).every((x) => x === "zalo" || x === "discord"),
+    "Type zalo, discord, or both with a comma.",
   );
-  let chatId = await deps.zalo.waitForChatId(token);
-  if (!chatId) {
-    chatId = (
-      await io.ask("Could not detect your chat. Paste the chat id manually (or press Enter to stop): ")
-    ).trim();
-    if (!chatId) {
-      io.say("No chat id. Nothing was written.");
+  if (!chats) {
+    io.say("No valid chat. Nothing was written.");
+    return { ok: false };
+  }
+  const channels = chatNames(chats) as ChannelName[];
+  const secrets: Record<string, string> = {};
+  if (channels.includes("zalo")) {
+    io.say(ZALO_STEPS);
+    const token = (await io.ask("\nPaste the Bot Token: ")).trim();
+    if (!token) {
+      io.say("No token given. Nothing was written.");
       return { ok: false };
     }
+    const me = await deps.zalo.getMe(token);
+    if (!me.ok) {
+      io.say(`Zalo rejected this token (${me.error ?? "unknown error"}). Nothing was written.`);
+      return { ok: false };
+    }
+    io.say(
+      'Token accepted.\n\nStep 3 — now open your new bot in Zalo and send it any message (e.g. "hi"). Waiting...',
+    );
+    let chatId = await deps.zalo.waitForChatId(token);
+    if (!chatId) {
+      chatId = (
+        await io.ask("Could not detect your chat. Paste the chat id manually (or press Enter to stop): ")
+      ).trim();
+      if (!chatId) {
+        io.say("No chat id. Nothing was written.");
+        return { ok: false };
+      }
+    }
+    io.say("Chat detected.");
+    secrets.ZALO_BOT_TOKEN = token;
+    secrets.ZALO_CHAT_ID = chatId;
   }
-  io.say("Chat detected.\n\nStep 4 — project details");
+  let act = false;
+  if (channels.includes("discord")) {
+    const got = await askDiscord(io, deps.discord);
+    if (!got) {
+      io.say("Discord was not connected. Nothing was written.");
+      return { ok: false };
+    }
+    Object.assign(secrets, got.secrets);
+    act = got.act;
+  }
+  io.say("\nStep 4 — project details");
 
   const nonEmpty = (v: string) => v.length > 0;
   const trackerRepo = await askValid(
@@ -440,7 +478,7 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
   let events: { enabled: true; repos?: string[] } | undefined;
   if (yes(await io.ask("Tell you in chat about new tickets, comments and reviews? [y/N]: "))) {
     io.say(
-      "  Short messages, at most 30 a day besides the usual ones, then one digest an hour. The text of comments goes to Claude for the summary.",
+      `  Short messages, at most ${channels.includes("zalo") ? 30 : 100} a day besides the usual ones, then one digest an hour. The text of comments goes to Claude for the summary.`,
     );
     const split = (v: string) =>
       v
@@ -467,7 +505,8 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
     timezone: tz,
     language,
     report: { time },
-    notify: { channels: ["zalo"], dailyCap: 20 },
+    notify: { channels, dailyCap: 20 },
+    ...(act ? { chat: { enabled: true } } : {}),
     tracker: { type: "github", repo: trackerRepo },
     vcs: { type: "github", repos, integrationBranch: branch },
     access,
@@ -485,17 +524,27 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
     return { ok: false };
   }
 
-  const test = await deps
-    .makeNotifier(token, chatId)
-    .send(`vicrew setup OK (profile ${name}). Daily report at ${time}.`);
-  if (!test.ok) {
-    io.say(`Test message failed (${test.error ?? "unknown"}). Nothing was written.`);
-    return { ok: false };
+  const hello = `vicrew setup OK (profile ${name}). Daily report at ${time}.`;
+  for (const c of channels) {
+    const test =
+      c === "zalo"
+        ? await deps.makeNotifier(secrets.ZALO_BOT_TOKEN ?? "", secrets.ZALO_CHAT_ID ?? "").send(hello)
+        : await deps.discord.send(secrets, hello);
+    if (!test.ok) {
+      io.say(`Test message failed on ${c} (${test.error ?? "unknown"}). Nothing was written.`);
+      return { ok: false };
+    }
   }
-  io.say("Test message sent — check Zalo.");
+  io.say(`Test message sent — check ${channels.join(" and ")}.`);
 
   mkdirSync(dir, { recursive: true });
-  writeFileSync(secretsPath, `ZALO_BOT_TOKEN=${token}\nZALO_CHAT_ID=${chatId}\n`, { mode: 0o600 });
+  writeFileSync(
+    secretsPath,
+    Object.entries(secrets)
+      .map(([k, v]) => `${k}=${v}\n`)
+      .join(""),
+    { mode: 0o600 },
+  );
   chmodSync(secretsPath, 0o600);
   writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
   io.say(`Wrote ${configPath} and ${secretsPath} (mode 600).`);

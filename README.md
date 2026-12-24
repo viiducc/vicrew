@@ -13,7 +13,7 @@ work live in [Herdr](https://herdr.dev) as an office of little agents.
 > Status: **P0–P2 + knowledge built** — daily report and message templates, guided setup, launchd service, security scanning, and the autonomous work loop (ticket → MR → review → fix), command guard, idle wake-up and a local knowledge base. The work loop is **off by default** and has been tested with fakes, not yet against a live repo. **Next:** running the daemon inside Herdr (P3), more idle modes and trackers (P5). See `docs/superpowers/`.
 
 ## What it does
-- **Daily report** at a set time (default 07:00): yesterday / today / blockers, sent to Zalo.
+- **Daily report** at a set time (default 07:00): yesterday / today / blockers, sent to Zalo, Discord or both.
 - **Autonomous work loop**: claim ticket → implement → verify with evidence → open MR → poll review → fix → repeat. Never waits for you to paste results. Never merges.
 - **Idle work**: when the tracker is empty it writes specs, tests features, and updates its knowledge so no quota is wasted.
 - **Security gate on every MR** (optional, you choose in setup): scans for leaked secrets, vulnerable dependencies, code flaws and mobile-app issues with [gitleaks](https://github.com/gitleaks/gitleaks), [trivy](https://github.com/aquasecurity/trivy), [semgrep](https://github.com/semgrep/semgrep) and [mobsfscan](https://github.com/MobSF/mobsfscan), locally and/or in CI. See [Security scanning](#security-scanning).
@@ -25,7 +25,7 @@ work live in [Herdr](https://herdr.dev) as an office of little agents.
 
 ## Install (one command, planned)
 Needs macOS and `git`. The installer adds Bun and `gh` if missing, installs `vicrew`, then runs a
-guided setup (Zalo bot, repos, Herdr office, background service).
+guided setup (chat bot, repos, Herdr office, background service).
 
 ```bash
 # while the repo is private (uses your logged-in gh)
@@ -35,7 +35,7 @@ gh api repos/viiducc/vicrew/contents/install.sh --jq .content | base64 -d | bash
 curl -fsSL https://raw.githubusercontent.com/viiducc/vicrew/main/install.sh | bash
 ```
 
-Then everyday commands: `vicrew status`, `vicrew doctor`, `vicrew access`, `vicrew report --now`, `vicrew events`, `vicrew scan`, `vicrew office install`.
+Then everyday commands: `vicrew status`, `vicrew doctor`, `vicrew access`, `vicrew channel`, `vicrew report --now`, `vicrew events`, `vicrew scan`, `vicrew office install`.
 
 ### From source (contributors)
 ```bash
@@ -49,7 +49,7 @@ Turn it on per profile with `"work": { "enabled": true, ... }` (see `examples/sh
 1. **Pick** the next unclaimed ticket (P1 first), claim it with your claim label, branch `bot/<ticket>-<slug>` from the integration branch in a separate git worktree.
 2. **Implement** with `claude -p` (narrow tool allowlist: edit files, `git add/commit`, test runners; no push, merge, `gh` or deploy).
 3. **Check**: your `work.checks` commands run in the worktree (the crew runs them itself and does not take the model's word), then the security scan.
-4. **Open an MR** into the integration branch and tell you on Zalo.
+4. **Open an MR** into the integration branch and tell you in chat.
 5. **Wait and react**: the review bot's verdict is read from the MR comments (`work.review.marker` and patterns, language-agnostic). Blocked → a fix round (max `maxFixRounds`, then it hands the ticket to you). Needs a human, conflicts it cannot fix, or a closed MR → it tells you and moves on. Merged by you → label `done`, notify, write a lesson.
 
 Authority is enforced in code (`src/core/guard.ts` and `src/core/access.ts`) on every command the loop itself runs: it can push only `bot/*` branches, open MRs only into the integration branch, comment and set its own labels, and only in repos you gave that level (see [Repo permissions](#repo-permissions)). It can never merge, push `develop`/`staging`/`master`/`main`, deploy, publish, or edit your global `CLAUDE.md`; attempts are refused and logged as `guard_denied`. Add your own rules with `work.extraDeny` (regexes). The guard also strips `git -C`, `env`, `nohup` and shell wrappers before judging.
@@ -73,7 +73,7 @@ Your GitHub account may reach many repos. vicrew keeps its own limit per repo, i
 - **Upgrade note, check commands:** a command in `work.checks` or `verify` that mentions `gh` or `git` inside a `bash -c` line using `$(...)`, `if`, `source` or redirection to a file is now refused, because it cannot be judged. Put those lines in a script file and run that (`bash scripts/check.sh`). `vicrew doctor` lists every command that would be refused, without running it.
 - **Forks:** PRs from forks are never treated as the crew's own. The reviewer can comment on them with `only: "all"` but never approves or merges them.
 - **When a write is refused** in the middle of a ticket, you are told and that ticket is handed over.
-- **Limit:** the guard stops vicrew's own mistakes. It is not a sandbox for programs you configure: project scripts the worker runs (`bun run`, `npm run`) are not checked, so keep their credentials narrow. If your own Claude settings allow web access, text from strangers in a ticket's comments can reach the worker.
+- **Limit:** the guard stops vicrew's own mistakes. It is not a sandbox for programs you configure: project scripts the worker runs (`bun run`, `npm run`) are not checked, so keep their credentials narrow. The worker reads the ticket's text, which others may have written; it is told to treat it as a description only, and has no web access of its own.
 
 ## Chat about GitHub activity (off by default)
 Turn it on in `vicrew setup` or with `"events": { "enabled": true }`. Every 2 minutes vicrew reads new tickets, comments, inline review comments and reviews, and sends a short message:
@@ -90,11 +90,36 @@ The total is wrong with a discount code.
 https://github.com/acme/shop-web/pull/42
 ```
 
-- **Only reading.** It works for repos at any level, `read` included, and never writes to GitHub or starts work. `events.repos` limits it; without it, the tracker and every code repo are watched.
+- **Only reading.** Collecting works for repos at any level, `read` included, and never writes to GitHub or starts work by itself. `events.repos` limits it; without it, the tracker and every code repo are watched.
 - **What you hear about:** anything new from the moment you turn it on. Edits are ignored. Left out: comments by vicrew's own account (new tickets from it are told), other bots unless they are in `work.review.authors` or carry `work.review.marker`, logins in `events.ignoreAuthors`, and empty "commented" reviews.
-- **Not too many:** what happens on one ticket or PR within a minute is one message. After `events.dailyCap` messages in a day (default 30, separate from `notify.dailyCap`), when more than 10 tickets and PRs have news at once, or when a message keeps failing, you get one digest at most every hour.
-- **Privacy:** longer comments go to Claude (`events.summaryModel`, default `haiku`, no tools) for the summary, and the summary goes to Zalo. If the summary fails you get the start of the comment, marked as an excerpt. The text of a comment is erased from the local state once it has been sent.
+- **Not too many:** what happens on one ticket or PR within a minute is one message. After `events.dailyCap` messages in a day (default 30 with Zalo, 100 without; separate from `notify.dailyCap`), when more than 10 tickets and PRs have news at once, or when a message keeps failing, you get one digest at most every hour.
+- **Privacy:** longer comments go to Claude (`events.summaryModel`, default `haiku`, no tools) for the summary, and the summary goes to your chats. If the summary fails you get the start of the comment, marked as an excerpt. The text of a comment stays in the local state for 7 days, for the buttons of its card, and is then erased.
 - Run one pass by hand with `vicrew events` while the daemon is stopped; the first pass only marks the start. After changing `events` in the config, restart the background service. A repo you stop watching starts from "now" if you add it again; a daemon that was only stopped catches up.
+
+## Discord: buttons and replies (off by default)
+Discord cards have buttons, and you can write to the bot. Connect it in `vicrew setup`, or add it to an existing profile:
+
+```bash
+vicrew channel add discord --profile <name>   # guided: create the bot, invite it, send it a code
+vicrew channel list --profile <name>
+```
+
+It connects out to Discord, so no public address is needed. Turn acting from chat on or off with `"chat": { "enabled": true }`; without it, cards only have a link.
+
+| Button | What it does | Shown when |
+|---|---|---|
+| Take it | puts the ticket first in the work queue, whatever its label; `maxJobsPerDay` still counts | new ticket in the tracker, work loop on |
+| Fix | one more fix round on the crew's own PR with those comments | the crew's PR waits for review and has rounds left |
+| Reply | opens a text box and posts your text on that ticket or PR, as written | the repo is `comment` or `write` |
+| Ignore | closes the card; nothing is written | always |
+
+- **Writing to the bot:** any message gets an answer in the chat. A reply to a card asks first: post it to GitHub, or ask the bot. Text never reaches GitHub without a tap.
+- **Never from chat:** merging, approving, deploying, or writing to a repo you left at `read`. The access table is read again at each tap.
+- **Only you:** the Discord account and chat that sent the setup code are heard; everyone else is ignored.
+- **Once:** a button works once, and for 7 days. If vicrew stops while posting, it checks GitHub before posting again.
+- **Limits:** `chat.maxPerDay` answers a day (default 50), written by `chat.model` (default `sonnet`) without any tools. What you write while vicrew is off is not answered later. A reply to a code review comment becomes a normal comment on the PR.
+- **Privacy:** cards and answers go through Discord. Your questions, and the ticket or PR they are about, go to Claude.
+- Zalo shows the same messages without buttons.
 
 ## QA and verification with evidence (off by default)
 Before an MR is opened, the work loop can **verify the change for real** instead of trusting the model. It is a generic framework: you supply the commands, vicrew runs them, keeps the evidence and enforces the result.
@@ -114,7 +139,7 @@ Before an MR is opened, the work loop can **verify the change for real** instead
 
 - **Runs** execute in the worktree with a timeout; every run reports, and one failure fails the stage.
 - **Compare**: every key the reference shows must match ours (numbers within `tolerance` or `relativeTolerance`, strings compared trimmed, nested JSON flattened). Unreadable output or a crashing side **fails**: it never passes silently.
-- **Evidence** (up to 50 files from `evidenceDir`) plus a `report.md` are copied to `~/.vicrew/<profile>/evidence/<ticket>/`, and the result table goes into the MR description and the Zalo message (`QA: passed`).
+- **Evidence** (up to 50 files from `evidenceDir`) plus a `report.md` are copied to `~/.vicrew/<profile>/evidence/<ticket>/`, and the result table goes into the MR description and the chat message (`QA: passed`).
 - A failing verification sends the worker back with the failure text (max 2 fixes, then the ticket is handed to you); no MR is opened until it passes. Verification runs only after the project checks and security scan pass.
 - With no runs and no comparison the stage is **off**, never a pass. `vicrew setup` asks for this (step 6, only when the work loop is on).
 - vicrew does not ship browser tests or know your reference product: you write the Playwright (or other) scripts. Their commands run under the same command guard as everything else.
@@ -127,7 +152,7 @@ Turn it on in `vicrew setup` (step 6) or with `"reviewer": { "enabled": true, "r
 | `✅ ĐẠT` / `✅ APPROVED` | nothing at or above `blockOn` (default `medium`) and no merge conflicts | comment, plus `gh pr review --approve` if `approve` is true |
 | `⛔ CHẶN MERGE` / `⛔ BLOCK MERGE` | any finding at or above `blockOn`, or the MR has merge conflicts | comment only; the work loop starts a fix round |
 
-If the model cannot be reached after 3 tries, no verdict is invented: you get one alert on Zalo and that commit is retried when a new one arrives.
+If the model cannot be reached after 3 tries, no verdict is invented: you get one alert in chat and that commit is retried when a new one arrives.
 
 **Scope: nothing is automatic until you name it.** `vicrew setup` asks, for each feature, exactly which repos it may touch and what it may act on, then prints a summary and asks you to confirm. In the config this is:
 
@@ -151,7 +176,7 @@ Typing `all` for repos is allowed but is echoed loudly (`ALL n repos`). A profil
 - Run one pass by hand with `vicrew review`.
 
 ## Message templates
-`vicrew templates` prints every message the crew can send (daily report, MR opened, review passed or blocked, build failed, ticket started/done/blocked, security findings, idle work, weekly summary, alert, GitHub activity) in Vietnamese or English (`--lang en`). All fit Zalo's 2000-character limit.
+`vicrew templates` prints every message the crew can send (daily report, MR opened, review passed or blocked, build failed, ticket started/done/blocked, security findings, idle work, weekly summary, alert, GitHub activity) in Vietnamese or English (`--lang en`). All fit the 2000-character limit of Zalo and Discord.
 
 ## Security scanning
 `vicrew setup` has a guided step (step 5) where you pick **where** to scan and **which tools**. Nothing is on by default.
@@ -178,14 +203,14 @@ Typing `all` for repos is allowed but is echoed loudly (`ALL n repos`). A profil
 - **Proposing it for your project's CI:** `vicrew scan --ci-suggest` checks every code repo in the profile (read-only) and lists those without the security workflow, with the exact next step. The crew then proposes adding it as an MR; it never pushes it without your OK.
 - `failOn` (`critical|high|medium|low`) is the severity that blocks the MR.
 - A tool that is **not installed or crashed makes the scan "incomplete", never a pass**; `vicrew scan` then exits 1 and prints the install command.
-- Secret values are never copied into reports, logs or Zalo messages (gitleaks runs with `--redact`).
+- Secret values are never copied into reports, logs or chat messages (gitleaks runs with `--redact`).
 - The generated workflow never overwrites an existing file and is not committed for you. It uses `:latest` images: pin the tags you trust.
 
 ## Secrets
-- Secrets live only in `~/.vicrew/<profile>/secrets.env` (created with mode `600`, outside any repo). Keys: `ZALO_BOT_TOKEN`, `ZALO_CHAT_ID`.
-- `vicrew setup` asks for the Zalo Bot Token once, checks it with Zalo, and writes it only to that file. It is never put in the config, the launchd plist, git, or logs.
-- Errors and `vicrew doctor` redact the token (it travels in the Zalo URL path) and list missing keys by name, never values.
-- `secrets.env` and `.vicrew/` are git-ignored here. Never paste a token into an issue, MR or chat; if one leaks, revoke it in Zalo Bot Creator and rerun `vicrew setup`.
+- Secrets live only in `~/.vicrew/<profile>/secrets.env` (created with mode `600`, outside any repo). Keys: `ZALO_BOT_TOKEN`, `ZALO_CHAT_ID`, `DISCORD_BOT_TOKEN`, `DISCORD_OWNER_ID`, `DISCORD_CHANNEL_ID`; only the ones of the chats you use are needed.
+- `vicrew setup` asks for each bot token once, checks it with the chat service, and writes it only to that file. It is never put in the config, the launchd plist, git, or logs.
+- Errors and `vicrew doctor` redact the tokens (Zalo's travels in the URL path) and list missing keys by name, never values.
+- `secrets.env` and `.vicrew/` are git-ignored here. Never paste a token into an issue, MR or chat; if one leaks, revoke it in Zalo Bot Creator or the Discord Developer Portal and rerun `vicrew setup`.
 - Rotate a token by editing `secrets.env` (or rerun `vicrew setup` and choose to redo the profile).
 - The security scan (above) also looks for secrets committed to your code repos, and never prints their values.
 

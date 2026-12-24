@@ -11,6 +11,7 @@ import { formatSuggestions, suggestCi } from "./adapters/scan/suggest";
 import { chooseVisual } from "./adapters/visual/choose";
 import { installOffice } from "./adapters/visual/office";
 import { runAccess } from "./core/access-command";
+import { runChannel } from "./core/channel-command";
 import { serialWrites } from "./core/chat/actions";
 import { listen } from "./core/chat/listen";
 import { runDoctor, runReport } from "./core/commands";
@@ -24,6 +25,7 @@ import { isValidProfileName, profileDir } from "./core/paths";
 import { plain } from "./core/style";
 import { SAMPLES, TEMPLATE_NAMES } from "./core/templates";
 import { runWorkTick } from "./core/work";
+import { realDiscord } from "./init/discord-setup";
 import { installLaunchd } from "./init/launchd";
 import { runSetup } from "./init/setup";
 import { runWizard } from "./init/wizard";
@@ -31,7 +33,7 @@ import { getMe, waitForChatId } from "./init/zalo-setup";
 import { bunRunner } from "./util/exec";
 
 const USAGE =
-  "usage: vicrew <setup|doctor|access|run|report|work|review|events|status|scan|templates|office install> [--profile <name>] [--dry-run]";
+  "usage: vicrew <setup|doctor|access|channel|run|report|work|review|events|status|scan|templates|office install> [--profile <name>] [--dry-run]";
 
 function officeInstall() {
   const home = homedir();
@@ -48,9 +50,9 @@ function officeInstall() {
   });
 }
 
-async function setupCommand(): Promise<number> {
+/** Questions on the terminal. EOF on stdin (closed pipe, Ctrl-D) counts as an empty answer instead of hanging. */
+function terminal() {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  // EOF on stdin (closed pipe, Ctrl-D) counts as an empty answer instead of hanging forever.
   let closed = false;
   const waiting: ((v: string) => void)[] = [];
   rl.once("close", () => {
@@ -63,7 +65,11 @@ async function setupCommand(): Promise<number> {
       waiting.push(resolve);
       rl.question(q).then(resolve, () => resolve(""));
     });
-  const io = { ask, say: (s: string) => console.log(s) };
+  return { ask, say: (s: string) => console.log(s), close: () => rl.close() };
+}
+
+async function setupCommand(): Promise<number> {
+  const io = terminal();
   let profileName = "default";
   let dir = "";
   try {
@@ -72,6 +78,7 @@ async function setupCommand(): Promise<number> {
         const w = await runWizard(io, {
           env: process.env,
           zalo: { getMe: (t) => getMe(t), waitForChatId: (t) => waitForChatId(t) },
+          discord: realDiscord,
           makeNotifier: (token, chatId) => new ZaloNotifier({ token, chatId }),
           installLaunchd: async (name) => {
             profileName = name;
@@ -104,7 +111,7 @@ async function setupCommand(): Promise<number> {
     void profileName;
     return r.ok ? 0 : 1;
   } finally {
-    rl.close();
+    io.close();
   }
 }
 
@@ -201,13 +208,19 @@ export async function main(argv: string[]): Promise<number> {
     return summary.ok ? 0 : 1;
   }
 
-  if (cmd === "access") {
+  if (cmd === "access" || cmd === "channel") {
     const words: string[] = [];
     for (let i = 0; i < rest.length; i++) {
       if (rest[i] === "--profile") i++;
       else if (!(rest[i] as string).startsWith("--")) words.push(rest[i] as string);
     }
-    return runAccess(words, { configPath, print: console.log });
+    if (cmd === "access") return runAccess(words, { configPath, print: console.log });
+    const io = terminal();
+    try {
+      return await runChannel(words, { configPath, secretsPath, io, discord: realDiscord });
+    } finally {
+      io.close();
+    }
   }
 
   if (cmd === "doctor") {
