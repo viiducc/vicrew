@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Notifier } from "../adapters/notify/types";
 import { type Severity, TOOLS, type Tool } from "../adapters/scan/parse";
 import { INSTALL_HINT } from "../adapters/scan/run";
+import { type AccessLevel, type AccessTable, atLeast, levelOf, renderAccess, repoKey } from "../core/access";
 import { isValidTime, isValidTimezone, ProfileSchema } from "../core/config";
 import { isValidProfileName, profileDir } from "../core/paths";
 
@@ -29,6 +30,12 @@ const SCOPE_GUIDE = `Step 6 — what may run automatically (nothing is on unless
     - AUTO-MERGE (separate, optional) squash-merges MRs the reviewer approved
   For each one you will name the repos, and what it may act on. The crew never merges its own MRs.`;
 const MAX_TRIES = 3;
+
+const ACCESS_GUIDE = `What may vicrew do in each repo? Your GitHub account may reach all of them; this is the limit vicrew keeps.
+  read     look only, for context (default)
+  comment  read, plus comments, reviews and its own labels
+  write    comment, plus bot/* branches and PRs`;
+const LEVELS: string[] = ["read", "comment", "write"];
 
 const ZALO_STEPS = `Step 2 — create your Zalo bot (about 2 minutes)
   1. Open the Zalo app and search for the Official Account "Zalo Bot Manager".
@@ -159,6 +166,44 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
     .map((s) => s.trim())
     .filter(Boolean);
 
+  // each repo once: the tracker first, then the code repos
+  const accessRepos: string[] = [];
+  for (const r of [trackerRepo, ...repos])
+    if (!accessRepos.some((x) => repoKey(x) === repoKey(r))) accessRepos.push(r);
+  let access: AccessTable | undefined;
+  io.say(ACCESS_GUIDE);
+  for (let round = 0; round < MAX_TRIES && !access; round++) {
+    const table: AccessTable = {};
+    for (const r of accessRepos) {
+      const lvl = await askValid(
+        `  ${r} read/comment/write [read]: `,
+        "read",
+        (v) => LEVELS.includes(v),
+        "Type read, comment or write.",
+      );
+      if (!lvl) {
+        io.say(
+          "Access answers were invalid after several tries. Nothing was written; run `vicrew setup` again.",
+        );
+        return { ok: false };
+      }
+      table[r] = lvl as AccessLevel;
+    }
+    io.say(renderAccess(table));
+    if (yesDefault(await io.ask("Is this right? [Y/n]: "))) access = table;
+  }
+  if (!access) {
+    io.say("Access was not confirmed. Nothing was written; run `vicrew setup` again.");
+    return { ok: false };
+  }
+  const reviewable = repos.filter((r) => atLeast(levelOf(access, r), "comment"));
+  const writable = repos.filter((r) => atLeast(levelOf(access, r), "write"));
+  const trackerOk = atLeast(levelOf(access, trackerRepo), "comment");
+  if (!reviewable.length)
+    io.say(
+      "No code repo is above read, so the reviewer and the work loop are not offered. Raise a repo with `vicrew access set`.",
+    );
+
   const launchdAnswer = await io.ask(
     "Install the background service (launchd) so vicrew runs by itself? [y/N]: ",
   );
@@ -203,7 +248,7 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
     failOn = (sev ?? "high") as Severity;
   }
 
-  const codeRepos = repos;
+  const codeRepos = reviewable;
   const askRepos = async (q: string, from: string[]): Promise<string[] | undefined> => {
     const answer = await askValid(
       q,
@@ -238,7 +283,7 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
   let verifyCfg: Record<string, unknown> | undefined;
   const summary: string[] = [];
 
-  if (yes(await io.ask("Enable the automatic MR reviewer? [y/N]: "))) {
+  if (reviewable.length && yes(await io.ask("Enable the automatic MR reviewer? [y/N]: "))) {
     const rRepos = await askRepos(
       `Review MRs in which repos? (${codeRepos.join(", ")}; comma separated, or type all): `,
       codeRepos,
@@ -262,8 +307,14 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
     );
     const approve = yesDefault(await io.ask("Also approve MRs that pass? [Y/n]: "));
     let autoMergeRepos: string[] = [];
-    if (rRepos && yes(await io.ask("Auto-merge (squash) MRs that pass? [y/N]: "))) {
-      const am = await askRepos(`Auto-merge in which repos? (${rRepos.join(", ")}, or type all): `, rRepos);
+    const mergeable = (rRepos ?? []).filter((r) => writable.includes(r));
+    if (rRepos && !mergeable.length)
+      io.say("  Auto-merge is not offered: it needs write access to a reviewed repo.");
+    if (rRepos && mergeable.length && yes(await io.ask("Auto-merge (squash) MRs that pass? [y/N]: "))) {
+      const am = await askRepos(
+        `Auto-merge in which repos? (${mergeable.join(", ")}, or type all): `,
+        mergeable,
+      );
       if (am && (await io.ask(`Type "merge" to confirm auto-merge in ${am.join(", ")}: `)).trim() === "merge")
         autoMergeRepos = am;
       else io.say("  Auto-merge NOT enabled.");
@@ -288,12 +339,16 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
     }
   }
 
+  if (!trackerOk) io.say("The work loop is not offered: the tracker needs comment access.");
+  else if (!writable.length) io.say("The work loop is not offered: no code repo has write access.");
   if (
+    trackerOk &&
+    writable.length &&
     yes(
       await io.ask("Enable the autonomous work loop (it picks tickets, writes code and opens MRs)? [y/N]: "),
     )
   ) {
-    const wRepos = await askRepos(`Work in which repos? (${codeRepos.join(", ")}, or type all): `, codeRepos);
+    const wRepos = await askRepos(`Work in which repos? (${writable.join(", ")}, or type all): `, writable);
     const label = wRepos
       ? await askValid(
           "Only pick tickets with this label [crew-ok] (type any to allow every open ticket): ",
@@ -321,6 +376,14 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
       (v) => /^[1-9]\d*$/.test(v),
       "Type a positive number.",
     );
+    const authors = (
+      await io.ask(
+        "Logins of outside review bots to trust, comma separated (blank = only vicrew's own account): ",
+      )
+    )
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
     io.say(
       "QA / verification: before opening an MR the crew can run your UI or end-to-end tests (for example Playwright), keep the screenshots and reports as evidence, and compare results with a reference product. A failing run blocks the MR and sends the work back.",
     );
@@ -352,6 +415,7 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
         repoPaths: paths,
         checks: check ? [check] : [],
         maxJobsPerDay: Number(maxJobs),
+        ...(authors.length ? { review: { authors } } : {}),
       };
       summary.push(
         `Work loop: ${label === "any" ? "EVERY open ticket (P1 first)" : `tickets labelled "${label}"`}, in ${wRepos.join(", ")}, at most ${maxJobs} per day, one at a time. Opens MRs only; never merges.`,
@@ -381,6 +445,7 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
     notify: { type: "zalo", dailyCap: 20 },
     tracker: { type: "github", repo: trackerRepo },
     vcs: { type: "github", repos, integrationBranch: branch },
+    access,
     security: { mode, tools: secTools, failOn },
     ...(reviewer ? { reviewer } : {}),
     ...(work ? { work } : {}),

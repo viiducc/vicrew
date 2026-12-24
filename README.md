@@ -35,7 +35,7 @@ gh api repos/viiducc/vicrew/contents/install.sh --jq .content | base64 -d | bash
 curl -fsSL https://raw.githubusercontent.com/viiducc/vicrew/main/install.sh | bash
 ```
 
-Then everyday commands: `vicrew status`, `vicrew doctor`, `vicrew report --now`, `vicrew scan`, `vicrew office install`.
+Then everyday commands: `vicrew status`, `vicrew doctor`, `vicrew access`, `vicrew report --now`, `vicrew scan`, `vicrew office install`.
 
 ### From source (contributors)
 ```bash
@@ -52,9 +52,27 @@ Turn it on per profile with `"work": { "enabled": true, ... }` (see `examples/sh
 4. **Open an MR** into the integration branch and tell you on Zalo.
 5. **Wait and react**: the review bot's verdict is read from the MR comments (`work.review.marker` and patterns, language-agnostic). Blocked → a fix round (max `maxFixRounds`, then it hands the ticket to you). Needs a human, conflicts it cannot fix, or a closed MR → it tells you and moves on. Merged by you → label `done`, notify, write a lesson.
 
-Authority is enforced in code (`src/core/guard.ts`) on every command the loop itself runs: it can push only `bot/*` branches, open MRs only into the integration branch, comment and set its own labels. It can never merge, push `develop`/`staging`/`master`/`main`, deploy, publish, or edit your global `CLAUDE.md`; attempts are refused and logged as `guard_denied`. Add your own rules with `work.extraDeny` (regexes). The guard also strips `git -C`, `env`, `nohup` and shell wrappers before judging.
+Authority is enforced in code (`src/core/guard.ts` and `src/core/access.ts`) on every command the loop itself runs: it can push only `bot/*` branches, open MRs only into the integration branch, comment and set its own labels, and only in repos you gave that level (see [Repo permissions](#repo-permissions)). It can never merge, push `develop`/`staging`/`master`/`main`, deploy, publish, or edit your global `CLAUDE.md`; attempts are refused and logged as `guard_denied`. Add your own rules with `work.extraDeny` (regexes). The guard also strips `git -C`, `env`, `nohup` and shell wrappers before judging.
 
 Run one tick by hand with `vicrew work`. Lessons land in `~/.vicrew/<profile>/knowledge/` as markdown (Situation, Lesson, Evidence) with a rebuildable SQLite FTS5 index, and are searched before each new task. They stay local until you decide otherwise.
+
+## Repo permissions
+Your GitHub account may reach many repos. vicrew keeps its own limit per repo, in the profile's `access` table. A repo not listed is `read`.
+
+| Level | What vicrew may do there |
+|---|---|
+| `read` | look only, for context (default) |
+| `comment` | read, plus comments, reviews and its own labels |
+| `write` | comment, plus `bot/*` branches and PRs |
+
+- **Setup** asks for a level per repo (the tracker first, then each code repo once) and shows the result for you to confirm. The reviewer is offered only for repos at `comment` or above, auto-merge and the work loop only for `write` repos. The work loop also needs `comment` on the tracker. The work-loop questions end with the logins of outside review bots to trust.
+- **`vicrew access`** shows the levels; `vicrew access set <owner/repo> <level>` changes one. `vicrew doctor` checks them too.
+- **Old profiles** without `access` keep working. Levels are derived: `work.repos` and `reviewer.autoMergeRepos` are `write`, `reviewer.repos` and the tracker are `comment`, the rest are `read`. The highest level wins. Run `vicrew access set` to pin them.
+- **Trusted reviewers:** the work loop reads review verdicts only from vicrew's own account and the logins in `work.review.authors` (compared without case and without a `[bot]` suffix). **Upgrade note:** if your profile relies on an outside review bot, add its login to `work.review.authors`, or its verdicts are ignored.
+- **Writes** are accepted only as direct `gh` or `git push` commands that name the repo (`--repo`/`-R`, the API path, or a named remote). The repo is never guessed from the current directory or `GH_REPO`. If the target cannot be determined, the write is refused and logged as `guard_denied`. Push URLs may be HTTPS or SSH on github.com, `ssh.github.com`, a dotless SSH alias, or `github.com-<word>`; GitHub Enterprise and other dotted aliases are refused. A check in `work.checks` that writes to GitHub through a script line, wrapper or URL is refused too.
+- **Forks:** PRs from forks are never treated as the crew's own. The reviewer can comment on them with `only: "all"` but never approves or merges them.
+- **When a write is refused** in the middle of a ticket, you are told and that ticket is handed over.
+- **Limit:** the guard stops vicrew's own mistakes. It is not a sandbox for programs you configure: project scripts the worker runs (`bun run`, `npm run`) are not checked, so keep their credentials narrow.
 
 ## QA and verification with evidence (off by default)
 Before an MR is opened, the work loop can **verify the change for real** instead of trusting the model. It is a generic framework: you supply the commands, vicrew runs them, keeps the evidence and enforces the result.

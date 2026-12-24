@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { renderAccess } from "../../src/core/access";
 import { loadProfile, loadSecrets } from "../../src/core/config";
 import { runWizard } from "../../src/init/wizard";
 
@@ -40,8 +41,23 @@ function harness(o: { sendOk?: boolean; meOk?: boolean; answers: string[]; home?
   };
   return { home, said, asked, deps, io, installed: () => installed, getMeCalls: () => getMeCalls };
 }
-// profile, token, tracker repo, code repos, integration branch, report time, timezone, language, install launchd?
-const ANSWERS = ["demo", "TOKEN-1", "o/ba", "o/app, o/api", "develop", "", "", "", "no"];
+// profile, token, tracker repo, code repos, integration branch, report time, timezone, language,
+// access for o/ba, o/app, o/api, confirm access, install launchd?
+const ANSWERS = [
+  "demo",
+  "TOKEN-1",
+  "o/ba",
+  "o/app, o/api",
+  "develop",
+  "",
+  "",
+  "",
+  "comment",
+  "write",
+  "write",
+  "",
+  "no",
+];
 
 test("wizard writes secrets.env (0600) and a config that passes loadProfile", async () => {
   const h = harness({ answers: ANSWERS });
@@ -84,7 +100,7 @@ test("wizard installs launchd only after an explicit yes", async () => {
   const no = harness({ answers: ANSWERS });
   await runWizard(no.io, no.deps);
   expect(no.installed()).toBe(0);
-  const yes = harness({ answers: [...ANSWERS.slice(0, 8), "yes"] });
+  const yes = harness({ answers: [...ANSWERS.slice(0, 12), "yes"] });
   await runWizard(yes.io, yes.deps);
   expect(yes.installed()).toBe(1);
 });
@@ -123,6 +139,9 @@ test("invalid time, timezone and language are re-asked instead of written", asyn
       "Asia/Tokyo",
       "english",
       "en",
+      "comment",
+      "write",
+      "",
       "no",
     ],
   });
@@ -135,7 +154,9 @@ test("invalid time, timezone and language are re-asked instead of written", asyn
 });
 
 test("a blank tracker repo is re-asked right away, keeping the token and chat id", async () => {
-  const h = harness({ answers: ["demo", "TOKEN-1", "", "o/ba", "o/app", "develop", "", "", "", "no"] });
+  const h = harness({
+    answers: ["demo", "TOKEN-1", "", "o/ba", "o/app", "develop", "", "", "", "comment", "write", "", "no"],
+  });
   const r = await runWizard(h.io, h.deps);
   expect(r.ok).toBe(true);
   expect(h.getMeCalls()).toBe(1);
@@ -261,7 +282,7 @@ test("scope: an unknown repo is re-asked, never accepted", async () => {
 
 test("scope: work loop needs repos, a ticket label (or an explicit 'any'), local paths, checks and a daily limit", async () => {
   const h = harness({
-    answers: [...ANSWERS, "off", "no", "yes", "o/app", "", "/code/app", "bun test", "2", "", "no", "yes"],
+    answers: [...ANSWERS, "off", "no", "yes", "o/app", "", "/code/app", "bun test", "2", "", "", "no", "yes"],
   });
   await runWizard(h.io, h.deps);
   const c = cfgOf(h);
@@ -274,7 +295,7 @@ test("scope: work loop needs repos, a ticket label (or an explicit 'any'), local
     maxJobsPerDay: 2,
   });
   const any = harness({
-    answers: [...ANSWERS, "off", "no", "yes", "o/app", "any", "/code/app", "", "3", "", "no", "yes"],
+    answers: [...ANSWERS, "off", "no", "yes", "o/app", "any", "/code/app", "", "3", "", "", "no", "yes"],
   });
   await runWizard(any.io, any.deps);
   expect(cfgOf(any).work.onlyLabel).toBeUndefined();
@@ -301,6 +322,7 @@ test("QA step: verification commands and a reference comparison are collected fo
       "/code/app",
       "bun test",
       "2",
+      "",
       "npx playwright test e2e",
       "yes",
       "node ref.js",
@@ -321,4 +343,162 @@ test("QA step: it is not even asked when the work loop is off", async () => {
   await runWizard(h.io, h.deps);
   expect(h.asked.some((q) => /verification/i.test(q))).toBe(false);
   expect(cfgOf(h).verify.enabled).toBe(false);
+});
+
+// access tests: answers up to the language, then `access` answers, then the rest
+const HEAD = ["demo", "TOKEN-1", "o/ba", "o/app, o/api", "develop", "", "", ""];
+const accessOf = (h: ReturnType<typeof harness>) => cfgOf(h).access;
+
+test("access: all blank answers make every repo read, and reviewer and work are never offered", async () => {
+  const h = harness({ answers: [...HEAD, "", "", "", "", "no", "off"] });
+  expect((await runWizard(h.io, h.deps)).ok).toBe(true);
+  expect(accessOf(h)).toEqual({ "o/ba": "read", "o/app": "read", "o/api": "read" });
+  expect(h.asked.some((q) => /reviewer|work loop/i.test(q))).toBe(false);
+  expect(h.said.join("\n")).toMatch(/read only|nothing automatic|no repo/i);
+});
+
+test("access: reviewer and work questions list only the repos the level allows", async () => {
+  const h = harness({
+    answers: [
+      ...HEAD,
+      "comment",
+      "write",
+      "read",
+      "",
+      "no",
+      "off",
+      "yes",
+      "all",
+      "crew",
+      "yes",
+      "medium",
+      "yes",
+      "no",
+      "yes",
+      "all",
+      "",
+      "/code/app",
+      "",
+      "3",
+      "",
+      "",
+      "no",
+      "yes",
+    ],
+  });
+  expect((await runWizard(h.io, h.deps)).ok).toBe(true);
+  const c = cfgOf(h);
+  expect(c.reviewer.repos).toEqual(["o/app"]);
+  expect(c.work.repos).toEqual(["o/app"]);
+  expect(h.asked.some((q) => q.includes("o/api") && /Review MRs|Work in which/.test(q))).toBe(false);
+});
+
+test("access: a comment-only repo gets the reviewer but no auto-merge and no work loop", async () => {
+  const h = harness({
+    answers: [
+      ...HEAD,
+      "comment",
+      "comment",
+      "read",
+      "",
+      "no",
+      "off",
+      "yes",
+      "all",
+      "crew",
+      "yes",
+      "medium",
+      "yes",
+      "yes",
+    ],
+  });
+  expect((await runWizard(h.io, h.deps)).ok).toBe(true);
+  expect(cfgOf(h).reviewer.repos).toEqual(["o/app"]);
+  expect(h.asked.some((q) => /auto-merge|work loop/i.test(q))).toBe(false);
+});
+
+test("access: the work loop is not offered while the tracker is read", async () => {
+  const h = harness({ answers: [...HEAD, "read", "write", "read", "", "no", "off", "no"] });
+  expect((await runWizard(h.io, h.deps)).ok).toBe(true);
+  expect(h.asked.some((q) => /work loop/i.test(q))).toBe(false);
+  expect(h.said.join("\n")).toMatch(/tracker needs comment/i);
+});
+
+test("access: an invalid level is asked again", async () => {
+  const h = harness({ answers: [...HEAD, "", "banana", "write", "", "", "no", "off"] });
+  expect((await runWizard(h.io, h.deps)).ok).toBe(true);
+  expect(accessOf(h)?.["o/app"]).toBe("write");
+});
+
+test("access: three invalid levels end setup with nothing written", async () => {
+  const h = harness({ answers: [...HEAD, "x", "y", "z"] });
+  expect((await runWizard(h.io, h.deps)).ok).toBe(false);
+  expect(existsSync(join(h.home, "demo", "vicrew.config.json"))).toBe(false);
+});
+
+test("access: declining the confirmation asks again; the second set is saved", async () => {
+  const h = harness({
+    answers: [...HEAD, "write", "write", "write", "n", "read", "comment", "", "y", "no", "off"],
+  });
+  expect((await runWizard(h.io, h.deps)).ok).toBe(true);
+  expect(accessOf(h)).toEqual({ "o/ba": "read", "o/app": "comment", "o/api": "read" });
+});
+
+test("access: three declined confirmations end setup with nothing written", async () => {
+  const a = ["write", "write", "write", "n"];
+  const h = harness({ answers: [...HEAD, ...a, ...a, ...a] });
+  expect((await runWizard(h.io, h.deps)).ok).toBe(false);
+  expect(existsSync(join(h.home, "demo", "vicrew.config.json"))).toBe(false);
+});
+
+test("access: a tracker that is also a code repo is asked once", async () => {
+  const h = harness({
+    answers: [
+      "demo",
+      "TOKEN-1",
+      "o/app",
+      "o/app, o/api",
+      "develop",
+      "",
+      "",
+      "",
+      "write",
+      "read",
+      "",
+      "no",
+      "off",
+    ],
+  });
+  expect((await runWizard(h.io, h.deps)).ok).toBe(true);
+  expect(h.asked.filter((q) => q.includes("o/app read/comment/write")).length).toBe(1);
+  expect(accessOf(h)).toEqual({ "o/app": "write", "o/api": "read" });
+});
+
+test("access: outside review logins are saved as work.review.authors", async () => {
+  const h = harness({
+    answers: [
+      ...ANSWERS,
+      "off",
+      "no",
+      "yes",
+      "o/app",
+      "",
+      "/code/app",
+      "",
+      "3",
+      "review-bot, other-bot",
+      "",
+      "no",
+      "yes",
+    ],
+  });
+  expect((await runWizard(h.io, h.deps)).ok).toBe(true);
+  expect(cfgOf(h).work.review.authors).toEqual(["review-bot", "other-bot"]);
+});
+
+test("access: the summary shows the chosen levels", async () => {
+  const h = harness({ answers: [...HEAD, "comment", "write", "read", "", "no", "off"] });
+  await runWizard(h.io, h.deps);
+  const out = h.said.join("\n");
+  expect(out).toContain(renderAccess({ "o/ba": "comment", "o/app": "write", "o/api": "read" }));
 });
