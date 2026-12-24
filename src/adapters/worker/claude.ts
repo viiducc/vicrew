@@ -27,6 +27,15 @@ const ALLOWED_TOOLS = [
   "Bash(pnpm install:*)",
 ].join(",");
 
+// Denials beat allow rules, including ones from the owner's own settings.
+const DENIED_TOOLS = [
+  "Bash(gh:*)",
+  "Bash(git push:*)",
+  "Bash(git -C:*)",
+  "Bash(git -c:*)",
+  "Bash(git remote:*)",
+].join(",");
+
 export function buildPrompt(
   j: Pick<WorkInput, "id" | "title" | "url" | "notes" | "feedback" | "playbook">,
 ): string {
@@ -53,6 +62,9 @@ export function buildClaudeCommand(prompt: string): string[] {
     "acceptEdits",
     "--allowedTools",
     ALLOWED_TOOLS,
+    "--disallowedTools",
+    DENIED_TOOLS,
+    "--strict-mcp-config",
     "--output-format",
     "json",
   ];

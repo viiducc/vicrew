@@ -45,3 +45,18 @@ test("ClaudeWorker runs in the worktree and reports failure when claude fails", 
   expect(bad.ok).toBe(false);
   expect(bad.summary).toContain("rate limited");
 });
+
+test("gh, git push and MCP servers are denied even if the owner's settings allow them", () => {
+  const c = buildClaudeCommand("do it");
+  const denied = (c[c.indexOf("--disallowedTools") + 1] ?? "").split(",");
+  for (const d of [
+    "Bash(gh:*)",
+    "Bash(git push:*)",
+    "Bash(git -C:*)",
+    "Bash(git -c:*)",
+    "Bash(git remote:*)",
+  ])
+    expect(denied).toContain(d);
+  expect(c).toContain("--strict-mcp-config");
+  expect(c).not.toContain("--mcp-config");
+});
