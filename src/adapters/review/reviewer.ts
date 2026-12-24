@@ -1,6 +1,6 @@
 import { AccessDenied, resolveAccess, withAccess } from "../../core/access";
 import type { Profile } from "../../core/config";
-import { recordDenied } from "../../core/guard";
+import { GuardDenied, recordDenied } from "../../core/guard";
 import type { Store } from "../../core/state";
 import { renderAlert, renderReviewResult } from "../../core/templates";
 import type { Runner } from "../../util/exec";
@@ -100,7 +100,7 @@ export async function runReviewTick(d: ReviewDeps): Promise<void> {
   });
   const run: Runner = async (cmd, o) => {
     const v = checkReviewerCommand(cmd, { autoMerge: cfg.autoMerge === "squash" });
-    if (!v.allow) throw new Error(`reviewer guard blocked: ${v.reason}`);
+    if (!v.allow) throw new GuardDenied("reviewer", v.reason);
     return run0(cmd, o);
   };
   const tell = async (what: string, action: string) => {

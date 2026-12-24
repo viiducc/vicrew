@@ -1,9 +1,8 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import type { Runner } from "../util/exec";
-import { AccessDenied } from "./access";
 import type { Profile } from "./config";
-import { tokenize } from "./guard";
+import { GuardDenied, tokenize } from "./guard";
 
 export type Diff = { key: string; reference: unknown; actual: unknown };
 export type Check = { name: string; ok: boolean; detail: string };
@@ -106,7 +105,7 @@ export async function runVerify(o: {
         detail: comparison.ok ? "all reference values match" : `${comparison.diffs.length} differ`,
       });
     } catch (e) {
-      if (e instanceof AccessDenied) throw e; // a refusal is not a failed comparison
+      if (e instanceof GuardDenied) throw e; // a refusal is not a failed comparison
       comparison = { ok: false, diffs: [] };
       checks.push({
         name: "compare with reference",

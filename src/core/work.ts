@@ -6,9 +6,9 @@ import type { PrInfo, PrSource } from "../adapters/vcs/prs";
 import type { Visual } from "../adapters/visual/types";
 import type { Worker } from "../adapters/worker/types";
 import type { Runner } from "../util/exec";
-import { AccessDenied, resolveAccess, withAccess } from "./access";
+import { resolveAccess, withAccess } from "./access";
 import type { Profile } from "./config";
-import { checkCommand, type GuardOpts, recordDenied, tokenize } from "./guard";
+import { checkCommand, GuardDenied, type GuardOpts, recordDenied, redactUrls, tokenize } from "./guard";
 import { type Action, decide } from "./loop";
 import { pickNextItems } from "./report";
 import type { Store } from "./state";
@@ -73,9 +73,20 @@ export function guardedRunner(runner: Runner, opts: GuardOpts, store: Store, now
     const v = checkCommand(cmd, opts);
     if (!v.allow) {
       recordDenied(store, now, v.rule, cmd);
-      throw new Error(`guard blocked (${v.rule}): ${v.reason}`);
+      throw new GuardDenied(v.rule, v.reason);
     }
     return runner(cmd, o);
+  };
+}
+
+/** The guard rules of a profile's work loop. */
+export function workGuardOpts(p: Profile): GuardOpts {
+  return {
+    integrationBranch: p.vcs.integrationBranch,
+    botPrefix: p.work.branchPrefix,
+    ...(p.tracker.claimLabel ? { claimLabel: p.tracker.claimLabel } : {}),
+    ...(p.tracker.doneLabel ? { doneLabel: p.tracker.doneLabel } : {}),
+    extraDeny: p.work.extraDeny,
   };
 }
 
@@ -95,18 +106,13 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
   const p = d.profile;
   const w = p.work;
   const lang = p.language;
-  const guardOpts: GuardOpts = {
-    integrationBranch: p.vcs.integrationBranch,
-    botPrefix: w.branchPrefix,
-    ...(p.tracker.claimLabel ? { claimLabel: p.tracker.claimLabel } : {}),
-    ...(p.tracker.doneLabel ? { doneLabel: p.tracker.doneLabel } : {}),
-    extraDeny: w.extraDeny,
-  };
   const checked = withAccess(d.runner, {
     table: resolveAccess(p),
     onDenied: (cmd, v) => recordDenied(d.store, d.now, v.rule, cmd),
   });
-  const run = guardedRunner(checked, guardOpts, d.store, d.now);
+  const run = guardedRunner(checked, workGuardOpts(p), d.store, d.now);
+  const refusalNote = (e: GuardDenied) =>
+    `${lang === "vi" ? "vicrew bị chặn vì không có quyền hoặc lệnh không an toàn:" : "vicrew was stopped by its own permission rules:"} ${e.message}`;
   const say = async (text: string) => {
     const r = await d.notifier.send(text);
     if (!r.ok) d.log(`notify failed: ${r.error}`);
@@ -311,6 +317,14 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
             ],
             { timeoutMs: 60_000 },
           );
+          if (r.code !== 0) {
+            const why = redactUrls(r.stderr.trim().split("\n")[0] || `exit ${r.code}`);
+            return escalate(
+              j,
+              "blocked",
+              `${lang === "vi" ? "không mở được MR" : "could not open the MR"}: ${why}`,
+            );
+          }
           const url = r.stdout.trim().split("\n").pop() ?? "";
           const number = Number(/\/pull\/(\d+)/.exec(url)?.[1] ?? 0);
           j.phase = "awaiting-review";
@@ -446,9 +460,10 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
   try {
     await advance(job);
   } catch (e) {
-    if (!(e instanceof AccessDenied)) throw e;
+    if (!(e instanceof GuardDenied)) throw e;
     // a refused command would be refused again next tick: hand the job to the owner instead
-    await escalate(job, "blocked", e.message);
+    state("tester", "idle");
+    await escalate(job, "blocked", refusalNote(e));
   }
   if (!loadJob()) state("planner", "idle");
 
@@ -516,7 +531,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
             id: `#${id}`,
             title: item.title,
             state: "blocked",
-            note: e instanceof Error ? e.message : String(e),
+            note: e instanceof GuardDenied ? refusalNote(e) : e instanceof Error ? e.message : String(e),
             url: item.url,
           },
           lang,

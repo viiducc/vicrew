@@ -5,6 +5,7 @@ import type { Item } from "../../src/adapters/tracker/types";
 import { GithubPrSource, type PrSource } from "../../src/adapters/vcs/prs";
 import type { AgentState, Visual } from "../../src/adapters/visual/types";
 import { ProfileSchema } from "../../src/core/config";
+import { GuardDenied } from "../../src/core/guard";
 import { Store } from "../../src/core/state";
 import { guardedRunner, type PrInfo, runWorkTick, type Worker } from "../../src/core/work";
 import type { Runner } from "../../src/util/exec";
@@ -42,6 +43,7 @@ function rig(
     prsOverride?: PrSource;
     pushUrl?: string;
     failPush?: boolean;
+    prCreateError?: string;
   } = {},
 ) {
   const store = new Store(":memory:");
@@ -57,6 +59,8 @@ function rig(
     if (cmd.includes("get-url"))
       return { code: 0, stdout: `${o.pushUrl ?? "git@github.com:o/web.git"}\n`, stderr: "" };
     if (o.failPush && cmd[0] === "git" && cmd[1] === "push") throw new Error("network down");
+    if (o.prCreateError && cmd[0] === "gh" && cmd[2] === "create")
+      return { code: 1, stdout: "", stderr: o.prCreateError };
     const isCheck = cmd[0] === "bun" && cmd[1] === "test";
     if (cmd[0] === "bunx")
       return { code: o.verifyFail ? 1 : 0, stdout: "", stderr: o.verifyFail ? "cart total mismatch" : "" };
@@ -238,7 +242,9 @@ test("guardedRunner refuses a denied command without running it and records the 
     store,
     () => 1,
   );
-  await expect(g(["gh", "pr", "merge", "1"])).rejects.toThrow(/no-merge/);
+  const err = await g(["gh", "pr", "merge", "1"]).catch((e) => e);
+  expect(err).toBeInstanceOf(GuardDenied);
+  expect(err.message).toMatch(/no-merge/);
   expect(ran).toEqual([]);
   expect(store.eventsBetween(0, 10).some((e) => e.kind === "guard_denied")).toBe(true);
 });
@@ -474,4 +480,86 @@ test("an error that is not a refusal still fails the tick and keeps the job", as
   const r = rig({ items: [item(51)], failPush: true });
   await expect(runWorkTick(r.deps)).rejects.toThrow(/network down/);
   expect(r.store.getKv("work:job")).toContain("bot/51-");
+});
+
+const REFUSED = `bash -c 'test -z "$(git status --porcelain)"'`;
+test("F1: a refused check, verify run or compare hands the ticket over after one worker run", async () => {
+  const cases = [
+    { work: { ...profile.work, checks: [REFUSED] } },
+    { verify: { enabled: true, runs: [{ name: "ui", command: REFUSED }] } },
+    { verify: { enabled: true, compare: { reference: REFUSED, actual: "node act.js" } } },
+  ];
+  for (const over of cases) {
+    const r = rig({ items: [item(51)] });
+    r.deps.profile = ProfileSchema.parse({ ...profile, ...over });
+    seedJob(r.store, { phase: "implementing", testsOk: undefined, attempts: 0 });
+    await runWorkTick(r.deps);
+    await runWorkTick(r.deps); // the same ticket is not picked again
+    expect(r.calls.implement).toBe(1);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]).toContain("unclear-command");
+    expect(r.store.getKv("work:job")).toBe("");
+    expect(r.cmds.some((c) => c.startsWith("bash"))).toBe(false);
+  }
+});
+
+test("F1: a refused check in the conflict round hands the ticket over", async () => {
+  const r = rig({ pr: open({ mergeable: "CONFLICTING" }) });
+  r.deps.profile = ProfileSchema.parse({ ...profile, work: { ...profile.work, checks: [REFUSED] } });
+  seedJob(r.store);
+  await runWorkTick(r.deps);
+  await runWorkTick(r.deps);
+  expect(r.calls.implement).toBe(1);
+  expect(r.sent).toHaveLength(1);
+  expect(r.store.getKv("work:job")).toBe("");
+  expect(r.cmds.some((c) => c.startsWith("git push"))).toBe(false);
+});
+
+test("F3: both pushes of the loop leave submodules alone", async () => {
+  const first = rig({ items: [item(51)] });
+  await runWorkTick(first.deps);
+  const fix = rig({ pr: open(), comments: [verdict("BLOCK MERGE: x")] });
+  seedJob(fix.store);
+  await runWorkTick(fix.deps);
+  for (const r of [first, fix]) {
+    const pushes = r.cmds.filter((c) => c.startsWith("git push"));
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]).toContain(" --no-recurse-submodules ");
+  }
+});
+
+test("F7: the note for a refusal starts with one sentence in the owner's language", async () => {
+  const want = {
+    vi: "vicrew bị chặn vì không có quyền hoặc lệnh không an toàn: guard blocked (",
+    en: "vicrew was stopped by its own permission rules: guard blocked (",
+  };
+  for (const language of ["vi", "en"] as const) {
+    const mid = rig({ items: [item(51)], pushUrl: "git@github.com:o/api.git" });
+    mid.deps.profile = ProfileSchema.parse({ ...profile, language });
+    await runWorkTick(mid.deps);
+    expect(mid.sent.at(-1)).toContain(`\n${want[language]}repo-access)`);
+    const claim = rig({ items: [item(51)] }); // refused while claiming, before there is a job
+    claim.deps.profile = ProfileSchema.parse({
+      ...profile,
+      language,
+      work: { ...profile.work, extraDeny: ["worktree add"] },
+    });
+    await runWorkTick(claim.deps);
+    expect(claim.sent.at(-1)).toContain(`\n${want[language]}profile-rule)`);
+  }
+});
+
+test("F8: a failed gh pr create announces no MR and hands the ticket over", async () => {
+  const r = rig({
+    items: [item(51)],
+    prCreateError: "failed for https://user:TOKEN123@github.com/o/web\nsecond line",
+  });
+  await runWorkTick(r.deps);
+  const last = r.sent.at(-1) ?? "";
+  expect(last).toContain("failed for https://***@github.com/o/web");
+  expect(last).not.toContain("second line");
+  expect(r.sent.join("\n")).not.toContain("TOKEN123");
+  expect(r.sent.some((t) => t.includes("MR #0"))).toBe(false);
+  expect(r.sent).toHaveLength(2); // started, then handed over
+  expect(r.store.getKv("work:job")).toBe("");
 });

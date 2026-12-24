@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AccessDenied } from "../../src/core/access";
+import { GuardDenied } from "../../src/core/guard";
 import { compareObservations, runVerify } from "../../src/core/verify";
 import type { Runner } from "../../src/util/exec";
 
@@ -164,4 +165,13 @@ test("runVerify: a refused command is not turned into a failed comparison", asyn
     timeoutSec: 5,
   };
   await expect(runVerify({ run, cwd: tmp(), cfg: cfg({ compare }) })).rejects.toBeInstanceOf(AccessDenied);
+});
+
+test("F1: a guard refusal in a run or a comparison is rethrown, not reported as a failure", async () => {
+  const run: Runner = async () => {
+    throw new GuardDenied("unclear-command", "x");
+  };
+  const runs = [{ name: "ui", command: "node ui.js", timeoutSec: 5 }];
+  await expect(runVerify({ run, cwd: tmp(), cfg: cfg({ runs }) })).rejects.toBeInstanceOf(GuardDenied);
+  await expect(runVerify({ run, cwd: tmp(), cfg: cmpCfg() })).rejects.toBeInstanceOf(GuardDenied);
 });
