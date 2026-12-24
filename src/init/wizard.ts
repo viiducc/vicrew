@@ -340,7 +340,7 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
   }
 
   if (!trackerOk) io.say("The work loop is not offered: the tracker needs comment access.");
-  else if (!writable.length) io.say("The work loop is not offered: no code repo has write access.");
+  if (!writable.length) io.say("The work loop is not offered: no code repo has write access.");
   if (
     trackerOk &&
     writable.length &&

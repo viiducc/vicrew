@@ -354,7 +354,10 @@ test("access: all blank answers make every repo read, and reviewer and work are 
   expect((await runWizard(h.io, h.deps)).ok).toBe(true);
   expect(accessOf(h)).toEqual({ "o/ba": "read", "o/app": "read", "o/api": "read" });
   expect(h.asked.some((q) => /reviewer|work loop/i.test(q))).toBe(false);
-  expect(h.said.join("\n")).toMatch(/read only|nothing automatic|no repo/i);
+  const said = h.said.join("\n");
+  expect(said).toMatch(/No code repo is above read/);
+  expect(said).toMatch(/tracker needs comment access/); // both reasons are given
+  expect(said).toMatch(/no code repo has write access/);
 });
 
 test("access: reviewer and work questions list only the repos the level allows", async () => {
@@ -501,4 +504,42 @@ test("access: the summary shows the chosen levels", async () => {
   await runWizard(h.io, h.deps);
   const out = h.said.join("\n");
   expect(out).toContain(renderAccess({ "o/ba": "comment", "o/app": "write", "o/api": "read" }));
+});
+
+test("access: the auto-merge question lists only write repos", async () => {
+  const h = harness({
+    answers: [
+      ...[...HEAD, "comment", "write", "comment", "", "no", "off"],
+      ...["yes", "all", "crew", "yes", "medium", "yes", "yes", "all", "merge", "no", "yes"],
+    ],
+  });
+  expect((await runWizard(h.io, h.deps)).ok).toBe(true);
+  const prompt = h.asked.find((q) => q.startsWith("Auto-merge in which repos?"));
+  expect(prompt).toContain("o/app");
+  expect(prompt).not.toContain("o/api");
+  expect(cfgOf(h).reviewer.repos).toEqual(["o/app", "o/api"]);
+  expect(cfgOf(h).reviewer.autoMergeRepos).toEqual(["o/app"]);
+});
+
+test("access: a tracker that is also a code repo in another case is asked once", async () => {
+  const h = harness({
+    answers: [
+      "demo",
+      "TOKEN-1",
+      "O/App",
+      "o/app, o/api",
+      "develop",
+      "",
+      "",
+      "",
+      "write",
+      "read",
+      "",
+      "no",
+      "off",
+    ],
+  });
+  expect((await runWizard(h.io, h.deps)).ok).toBe(true);
+  expect(h.asked.filter((q) => /o\/app read\/comment\/write/i.test(q)).length).toBe(1);
+  expect(accessOf(h)).toEqual({ "O/App": "write", "o/api": "read" });
 });
