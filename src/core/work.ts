@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import type { Notifier } from "../adapters/notify/types";
-import { classifyReview, type ReviewVerdict } from "../adapters/review/classify";
+import { classifyReview, type ReviewVerdict, trustedComments } from "../adapters/review/classify";
 import type { Item, Tracker } from "../adapters/tracker/types";
 import type { PrInfo, PrSource } from "../adapters/vcs/prs";
 import type { Visual } from "../adapters/visual/types";
@@ -191,7 +191,18 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
       if (j.phase === "awaiting-review") {
         pr = await d.prs.find(j.repo, j.branch);
         if (pr) {
-          const comments = await d.prs.comments(j.repo, pr.number);
+          const all = await d.prs.comments(j.repo, pr.number);
+          const trusted = [await d.prs.viewer(), ...w.review.authors];
+          const comments = trustedComments(all, trusted);
+          if (w.review.marker) {
+            const marker = w.review.marker;
+            const seen = new Set(comments);
+            for (const x of all)
+              if (!seen.has(x) && x.body.includes(marker))
+                d.log(
+                  `work: ignored a review comment by ${x.author ?? "an unknown author"}; add it to work.review.authors to trust it`,
+                );
+          }
           const c = classifyReview(comments, {
             ...(w.review.marker ? { marker: w.review.marker } : {}),
             ...(pr.headCommittedAt ? { headCommittedAt: pr.headCommittedAt } : {}),
@@ -203,8 +214,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
           });
           review = c.verdict;
           headline = c.headline ?? "";
-          lastBody =
-            [...comments].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0]?.body ?? "";
+          lastBody = c.body ?? "";
           j.prNumber = pr.number;
           j.prUrl = pr.url;
         }

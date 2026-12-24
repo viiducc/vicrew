@@ -46,8 +46,28 @@ test("find returns undefined when there is no MR, and throws when gh fails", asy
 test("comments returns body and createdAt of PR comments", async () => {
   const runner: Runner = async () => ({
     code: 0,
-    stdout: JSON.stringify({ comments: [{ body: "hi", createdAt: "t" }] }),
+    stdout: JSON.stringify({ comments: [{ body: "hi", createdAt: "t", author: { login: "bob" } }] }),
     stderr: "",
   });
-  expect(await new GithubPrSource(runner).comments("o/web", 9)).toEqual([{ body: "hi", createdAt: "t" }]);
+  expect(await new GithubPrSource(runner).comments("o/web", 9)).toEqual([
+    { body: "hi", createdAt: "t", author: "bob" },
+  ]);
+});
+
+test("viewer asks gh once, caches the login, and throws when gh fails or prints nothing", async () => {
+  const seen: string[][] = [];
+  const ok: Runner = async (cmd) => {
+    seen.push(cmd);
+    return { code: 0, stdout: "crew\n", stderr: "" };
+  };
+  const src = new GithubPrSource(ok);
+  expect(await src.viewer()).toBe("crew");
+  expect(await src.viewer()).toBe("crew");
+  expect(seen).toEqual([["gh", "api", "user", "--jq", ".login"]]);
+  await expect(
+    new GithubPrSource(async () => ({ code: 1, stdout: "", stderr: "no" })).viewer(),
+  ).rejects.toThrow();
+  await expect(
+    new GithubPrSource(async () => ({ code: 0, stdout: "\n", stderr: "" })).viewer(),
+  ).rejects.toThrow();
 });

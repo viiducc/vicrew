@@ -58,8 +58,9 @@ const BaseProfile = z.object({
           pass: z.string().optional(),
           blocked: z.string().optional(),
           needsHuman: z.string().optional(),
+          authors: z.array(z.string()).default([]),
         })
-        .default({}),
+        .default({ authors: [] }),
       extraDeny: z.array(z.string()).default([]),
     })
     .default({
@@ -72,7 +73,7 @@ const BaseProfile = z.object({
       repoPaths: {},
       routing: [],
       checks: [],
-      review: {},
+      review: { authors: [] },
       extraDeny: [],
     }),
   verify: z

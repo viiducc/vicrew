@@ -1,5 +1,5 @@
 export type ReviewVerdict = "pass" | "blocked" | "needs-human" | "none" | "pending" | "unknown";
-export type Comment = { body: string; createdAt: string };
+export type Comment = { body: string; createdAt: string; author?: string };
 export type Patterns = { pass: string; blocked: string; needsHuman: string };
 
 export const DEFAULT_PATTERNS: Patterns = {
@@ -8,10 +8,18 @@ export const DEFAULT_PATTERNS: Patterns = {
   needsHuman: "NEEDS? (A )?HUMAN|HUMAN (TO )?(MERGE|REVIEW)|MANUAL|CẦN NGƯỜI",
 };
 
+const loginKey = (l: string) => l.toLowerCase().replace(/\[bot\]$/, "");
+
+/** Keeps only comments whose author is one of `logins` (case and the [bot] suffix ignored). */
+export function trustedComments(comments: Comment[], logins: string[]): Comment[] {
+  const ok = new Set(logins.map(loginKey));
+  return comments.filter((c) => c.author !== undefined && ok.has(loginKey(c.author)));
+}
+
 export function classifyReview(
   comments: Comment[],
   o: { marker?: string; headCommittedAt?: string; patterns?: Partial<Patterns> },
-): { verdict: ReviewVerdict; headline?: string; commentedAt?: string } {
+): { verdict: ReviewVerdict; headline?: string; commentedAt?: string; body?: string } {
   const p = { ...DEFAULT_PATTERNS, ...o.patterns };
   const mine = comments
     .filter((c) => (o.marker ? c.body.includes(o.marker) : true))
@@ -33,5 +41,5 @@ export function classifyReview(
       : re(p.pass).test(headline)
         ? "pass"
         : "unknown";
-  return { verdict, headline, commentedAt: latest.createdAt };
+  return { verdict, headline, commentedAt: latest.createdAt, body: latest.body };
 }

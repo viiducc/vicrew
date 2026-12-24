@@ -12,6 +12,8 @@ export type PrInfo = {
 export interface PrSource {
   find(repo: string, branch: string): Promise<PrInfo | undefined>;
   comments(repo: string, number: number): Promise<Comment[]>;
+  /** The login gh acts as. */
+  viewer(): Promise<string>;
 }
 
 async function gh(run: Runner, args: string[]): Promise<string> {
@@ -22,7 +24,17 @@ async function gh(run: Runner, args: string[]): Promise<string> {
 }
 
 export class GithubPrSource implements PrSource {
+  private login?: string;
+
   constructor(private run: Runner) {}
+
+  async viewer(): Promise<string> {
+    if (this.login) return this.login;
+    const out = (await gh(this.run, ["api", "user", "--jq", ".login"])).trim();
+    if (!out) throw new Error("gh api user returned no login");
+    this.login = out;
+    return out;
+  }
 
   async find(repo: string, branch: string): Promise<PrInfo | undefined> {
     const rows = JSON.parse(
@@ -64,7 +76,11 @@ export class GithubPrSource implements PrSource {
   async comments(repo: string, number: number): Promise<Comment[]> {
     const j = JSON.parse(
       await gh(this.run, ["pr", "view", String(number), "--repo", repo, "--json", "comments"]),
-    ) as { comments?: Comment[] };
-    return (j.comments ?? []).map((c) => ({ body: c.body, createdAt: c.createdAt }));
+    ) as { comments?: { body: string; createdAt: string; author?: { login?: string } | null }[] };
+    return (j.comments ?? []).map((c) => ({
+      body: c.body,
+      createdAt: c.createdAt,
+      ...(c.author?.login ? { author: c.author.login } : {}),
+    }));
   }
 }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { classifyReview } from "../../src/adapters/review/classify";
+import { classifyReview, trustedComments } from "../../src/adapters/review/classify";
 
 const c = (body: string, createdAt: string) => ({ body, createdAt });
 const o = { marker: "<!-- review-bot -->" };
@@ -50,4 +50,24 @@ test("Vietnamese verdict headlines are understood by default", () => {
   expect(v("ĐẠT")).toBe("pass");
   expect(v("CHẶN MERGE")).toBe("blocked");
   expect(v("ĐẠT — CẦN NGƯỜI MERGE")).toBe("needs-human");
+});
+
+test("trustedComments matches logins without case or the [bot] suffix, and drops unknown authors", () => {
+  const by = (author?: string) => ({
+    body: "BLOCK",
+    createdAt: "2026-01-02T00:00:00Z",
+    ...(author ? { author } : {}),
+  });
+  const kept = trustedComments(
+    [by("Review-Bot[bot]"), by("review-bot"), by("stranger"), by()],
+    ["review-bot"],
+  );
+  expect(kept.map((x) => x.author)).toEqual(["Review-Bot[bot]", "review-bot"]);
+  expect(trustedComments([by("review-bot")], ["review-bot[bot]"])).toHaveLength(1);
+  expect(trustedComments([by("x")], [])).toEqual([]);
+});
+
+test("classifyReview returns the body the verdict came from", () => {
+  const r = classifyReview([c("<!-- review-bot -->\nBLOCK: x", "2026-01-02T00:00:00Z")], o);
+  expect(r.body).toBe("<!-- review-bot -->\nBLOCK: x");
 });
