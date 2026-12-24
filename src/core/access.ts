@@ -12,13 +12,21 @@ export function atLeast(have: AccessLevel, need: AccessLevel): boolean {
 
 const PART = "[A-Za-z0-9_.-]+";
 const BARE = new RegExp(`^(${PART})/(${PART})$`);
-const WEB = new RegExp(`^(?:https?://)?(?:www\\.)?([^/@:\\s]+)/(${PART})/(${PART})(?:[/?#].*)?$`, "i");
+const WEB = new RegExp(
+  `^(?:https?://(?:[^/@\\s]*@)?)?(?:www\\.)?([^/@:\\s]+)/(${PART})/(${PART})(?:[/?#].*)?$`,
+  "i",
+);
 const SSH_URL = new RegExp(`^ssh://(?:[^@/\\s]+@)?([^/@:\\s]+)(?::\\d+)?/(${PART})/(${PART})/?$`, "i");
 const SCP = new RegExp(`^[^@/\\s]+@([^:/\\s]+):/?(${PART})/(${PART})/?$`);
 
-/** GitHub when the host is github.com; an SSH alias without a dot also counts. */
-const isGithub = (host: string, alias: boolean) =>
-  host.toLowerCase() === "github.com" || (alias && !host.includes("."));
+/** GitHub when the host is github.com; over SSH also ssh.github.com, `github.com-<alias>` or a dotless alias. */
+const isGithub = (host: string, ssh: boolean) => {
+  const h = host.toLowerCase();
+  return (
+    h === "github.com" ||
+    (ssh && (h === "ssh.github.com" || /^github\.com-[a-z0-9_-]+$/.test(h) || !h.includes(".")))
+  );
+};
 
 /** Lower-case `owner/name` from a name, a GitHub URL or an SSH remote; undefined for anything else. */
 export function normalizeRepo(s: string): string | undefined {

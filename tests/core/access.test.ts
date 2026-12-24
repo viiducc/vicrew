@@ -317,3 +317,39 @@ test("r1: unjudgeable lines are refused and withAccess passes cwd to the push ch
   await run(["git", "push", "origin", "bot/1-x"], { cwd: "/wt" });
   expect(seen).toEqual(["/wt", "/wt"]);
 });
+
+test("R11: common GitHub remotes are recognised, look-alikes are not", async () => {
+  const good = [
+    "https://user@github.com/o/app.git",
+    "https://x-access-token:SECRET@github.com/o/app.git",
+    "ssh://git@ssh.github.com:443/o/app.git",
+    "ssh://git@github.com:22/o/app.git",
+    "git@github.com-work:o/app.git",
+    "ssh://git@github.com-work/o/app.git",
+    "git@github.com-my_work-2:o/app.git",
+  ];
+  const bad = [
+    "git@github.com-evil.example:o/app.git",
+    "https://github.com-work/o/app.git",
+    "https://github.com@evil.example/o/app.git",
+    "https://github.com.evil.example/o/app.git",
+    "https://ghe.example.com/o/app.git",
+    "git@ghe.example.com:o/app.git",
+    "https://ssh.github.com/o/app.git",
+  ];
+  for (const u of good) {
+    expect(normalizeRepo(u)).toBe("o/app");
+    expect(await allowed("git push origin bot/1-x", urls(u))).toBe(true);
+  }
+  for (const u of bad) {
+    expect(normalizeRepo(u)).toBeUndefined();
+    expect(await allowed("git push origin bot/1-x", urls(u))).toBe(false);
+  }
+  const run = withAccess(
+    async () => ({ code: 0, stdout: "https://x-access-token:SECRET123@github.com/o/api.git\n", stderr: "" }),
+    { table },
+  );
+  const err = await run(["git", "push", "origin", "bot/1-x"]).catch((e) => e);
+  expect(err.message).toContain('o/api is "read"');
+  expect(err.message).not.toContain("SECRET123");
+});
