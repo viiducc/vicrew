@@ -72,7 +72,7 @@ test("the length limit counts the escaped text", async () => {
 
 test("a card has its action buttons and a link button, and can answer a message", async () => {
   const { ch, calls } = rig();
-  const card = { text: "hello", url: "https://x/1", buttons: [{ id: "a1", label: "Fix" }] };
+  const card = { text: "hello", url: "https://x/1", buttons: [{ id: "a1", label: "Fix", n: 1 }] };
   expect(await ch.sendCard(card, { key: "k1", replyTo: "55" })).toEqual({ ok: true, messageRef: "m1" });
   expect(calls[0]?.body).toMatchObject({
     content: "hello",

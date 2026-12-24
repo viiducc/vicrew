@@ -109,6 +109,6 @@ test("a card is sent as its text and link: Zalo has no buttons", async () => {
     return new Response("{}");
   }) as unknown as typeof fetch;
   const n = new ZaloNotifier({ token: "t", chatId: "1", fetch: fake });
-  await n.sendCard({ text: "a", url: "https://x/1", buttons: [{ id: "i", label: "Fix" }] });
+  await n.sendCard({ text: "a", url: "https://x/1", buttons: [{ id: "i", label: "Fix", n: 1 }] });
   expect(bodies.map((b) => b.text)).toEqual(["a\n\nhttps://x/1"]);
 });

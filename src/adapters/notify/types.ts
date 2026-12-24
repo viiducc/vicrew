@@ -5,9 +5,10 @@ export interface Notifier {
 export type ChannelName = "zalo" | "discord";
 
 /** `id` is an opaque random id; what it does is stored on our side. */
-export type CardButton = { id: string; label: string };
+/** `n` is its place among all actions of the card, so it stays the same when another one is used up. */
+export type CardButton = { id: string; label: string; n: number };
 /** `foot` stands below the text and is never cut: what came of a button, or how much will be posted. */
-export type Card = { text: string; foot?: string; url?: string; buttons: CardButton[] };
+export type Card = { text: string; foot?: string; url?: string; code?: string; buttons: CardButton[] };
 
 /** `messageRef` is the message the input came with: the card for a tap, the owner's own message for text. */
 export type ChatInput =
@@ -24,6 +25,8 @@ export type ChatHandlers = {
 /** A chat that can show cards. One without `start` only sends. */
 export interface Channel extends Notifier {
   readonly name: ChannelName;
+  /** This chat has no buttons and cannot change a sent message: actions are picked by number. */
+  readonly numbered?: true;
   /** Cuts a text into messages this chat accepts. */
   split(text: string): string[];
   /** The same `key` within a few minutes is the same message, where the chat supports it. */

@@ -102,3 +102,65 @@ test("a card shows what is still open and what came of the rest", () => {
   expect(c.buttons.map((b) => b.label)).toEqual(["Sửa", "Bỏ qua"]);
   expect(renderCard(card, actions, "en").buttons.map((b) => b.label)).toEqual(["Fix", "Reply", "Ignore"]);
 });
+
+test("codes run A1..A99, B1 and skip I, L and O; after the last one they start over", () => {
+  const { cards, make, store } = rig();
+  const codes = Array.from({ length: 100 }, () => make().card.code);
+  expect([codes[0], codes[98], codes[99]]).toEqual(["A1", "A99", "B1"]);
+  const letters = new Set<string>();
+  for (let i = 0; i < 23; i++) {
+    store.setKv("chat:code", String(i * 99));
+    letters.add(make().card.code?.[0] ?? "");
+  }
+  expect([...letters].join("")).toBe("ABCDEFGHJKMNPQRSTUVWXYZ");
+  store.setKv("chat:code", String(23 * 99));
+  expect(make().card.code).toBe("A1");
+  const plain = { repo: "o/web", number: 1, isPr: true, text: "t", url: "", events: [] };
+  expect(cards.create(plain, []).card.code).toBeUndefined(); // nothing to pick
+});
+
+test("a code finds its newest card in any case, until it is 7 days old", () => {
+  const { cards, make, st, store } = rig();
+  make();
+  store.setKv("chat:code", "0");
+  st.now += 1;
+  const { card } = make();
+  expect(cards.byCode("a1")?.id).toBe(card.id);
+  expect(cards.byCode("B7")).toBeUndefined();
+  st.now += 7 * DAY + 1;
+  expect(cards.byCode("A1")).toBeUndefined();
+});
+
+test("openSince leaves out other chats, cards with only ignore open, and cards outside the window", () => {
+  const { cards, make, st } = rig();
+  const t0 = st.now;
+  const sent = (channel: "zalo" | "discord" = "zalo") => {
+    st.now += 10;
+    const x = make();
+    cards.sentAs(x.card.id, channel, `m${st.now}`);
+    return x;
+  };
+  const early = sent();
+  const a = sent();
+  const used = sent();
+  for (const k of [0, 1]) cards.finish(used.actions[k]?.id as string, "done");
+  sent("discord");
+  make(); // never arrived
+  const b = sent();
+  const late = sent();
+  const got = cards.openSince("zalo", early.card.createdAt + 1, late.card.createdAt - 1);
+  expect(got.map((c) => c.id)).toEqual([b.card.id, a.card.id]);
+  expect(t0).toBeLessThan(early.card.createdAt);
+});
+
+test("a number keeps its action after another one was used", () => {
+  const { cards, make } = rig();
+  const { card, actions } = make();
+  cards.finish(actions[0]?.id as string, "done");
+  const c = renderCard(card, cards.actions(card.id), "en");
+  expect(c.buttons.map((b) => [b.n, b.label])).toEqual([
+    [2, "Reply"],
+    [3, "Ignore"],
+  ]);
+  expect(c.code).toBe("A1");
+});

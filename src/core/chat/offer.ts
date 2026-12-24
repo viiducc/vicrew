@@ -60,8 +60,10 @@ export function renderCard(card: StoredCard, actions: StoredAction[], lang: Lang
     text: card.text,
     ...(foot ? { foot } : {}),
     ...(card.url ? { url: card.url } : {}),
+    ...(card.code ? { code: card.code } : {}),
     buttons: actions
-      .filter((a) => a.state === "open")
-      .map((a) => ({ id: a.id, label: LABELS[a.kind][lang] })),
+      .map((a, i) => ({ id: a.id, label: LABELS[a.kind][lang], n: i + 1, state: a.state }))
+      .filter((b) => b.state === "open")
+      .map(({ state: _, ...b }) => b),
   };
 }
