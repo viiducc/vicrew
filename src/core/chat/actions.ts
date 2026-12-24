@@ -118,8 +118,8 @@ async function post(d: ChatDeps, p: Profile, card: StoredCard, a: StoredAction):
   return {
     state: "open",
     result: vi
-      ? `⚠️ Chưa đăng được: ${why}. Nội dung vẫn còn, bấm lại để thử.`
-      : `⚠️ Could not post: ${why}. Your text is kept; tap again to retry.`,
+      ? `⚠️ Chưa đăng được: ${why}. Nội dung vẫn còn, hãy thử lại.`
+      : `⚠️ Could not post: ${why}. Your text is kept, please try again.`,
   };
 }
 
@@ -180,6 +180,21 @@ async function refresh(d: ChatDeps, cardId: string): Promise<void> {
   );
 }
 
+/** Says what came of an action in a chat that cannot change its card, with the numbers when it can be tried again. */
+async function tell(d: ChatDeps, name: ChannelName, cardId: string, out: Outcome): Promise<void> {
+  const channel = d.channels.find((c) => c.name === name);
+  const card = d.cards.get(cardId);
+  if (!channel?.numbered || !card || !out.result) return;
+  const where = `${shortRepo(card.repo)} #${card.number}`;
+  const again = out.state === "open" ? renderCard(card, d.cards.actions(cardId), d.lang) : undefined;
+  const r = await channel.sendCard({
+    text: out.state === "done" ? `${out.result} · ${where}` : `${where}\n${out.result}`,
+    ...(again?.code ? { code: again.code } : {}),
+    buttons: again?.buttons ?? [],
+  });
+  if (!r.ok) d.log(`chat: outcome not sent to ${name}: ${r.error ?? "unknown error"}`);
+}
+
 async function perform(
   d: ChatDeps,
   card: StoredCard,
@@ -219,7 +234,7 @@ export async function runAction(
   const before = d.cards.action(i.actionId);
   const card = before && d.cards.get(before.cardId);
   if (!before || !card) {
-    await say(vi ? "Nút này đã hết hạn." : "This button has expired.");
+    await say(vi ? "Thao tác này đã hết hạn." : "This action has expired.");
     return;
   }
   if (i.messageRef) d.cards.sentAs(card.id, i.channel, i.messageRef);
@@ -256,6 +271,8 @@ export async function runAction(
     for (const other of d.cards.actions(card.id))
       if (other.state === "open") d.cards.finish(other.id, "closed", other.result);
   await refresh(d, card.id);
+  // an answer from the bot speaks for itself
+  if (!(before.kind === "ask" && out.state === "done")) await tell(d, i.channel, card.id, out);
 }
 
 /** Settles what a stopped daemon left half done. Nothing is posted here. */
@@ -265,15 +282,19 @@ export async function recoverActions(d: ChatDeps): Promise<void> {
     const card = d.cards.get(a.cardId);
     if (!card) continue;
     const posts = a.kind === "reply" || a.kind === "post";
-    if (posts && (await alreadyPosted(d, card, a)))
-      d.cards.finish(a.id, "done", vi ? "✅ Đã trả lời trên GitHub" : "✅ Replied on GitHub");
-    else
-      d.cards.finish(
-        a.id,
-        "open",
-        vi ? "⚠️ vicrew dừng giữa chừng, bấm lại để thử" : "⚠️ vicrew stopped halfway; tap again to retry",
-      );
+    const out: Outcome =
+      posts && (await alreadyPosted(d, card, a))
+        ? { state: "done", result: vi ? "✅ Đã trả lời trên GitHub" : "✅ Replied on GitHub" }
+        : {
+            state: "open",
+            result: vi
+              ? "⚠️ vicrew dừng giữa chừng, hãy thử lại"
+              : "⚠️ vicrew stopped halfway, please try again",
+          };
+    d.cards.finish(a.id, out.state, out.result);
     await refresh(d, card.id);
+    for (const name of new Set(d.cards.messages(card.id).map((m) => m.channel)))
+      await tell(d, name, card.id, out);
   }
 }
 

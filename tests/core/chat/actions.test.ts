@@ -278,7 +278,7 @@ test("an old or made-up button does nothing and says so", async () => {
   await r.act(a("reply"), "x");
   await r.act({ id: "made-up" });
   expect(r.cmds).toEqual([]);
-  expect(r.said).toEqual(["This button has expired.", "This button has expired."]);
+  expect(r.said).toEqual(["This action has expired.", "This action has expired."]);
 });
 
 test("GitHub writes go one at a time while reads pass", async () => {
@@ -351,4 +351,94 @@ test("a fix says which line each comment is about; without words there is nothin
   await s.act(s.make(["fix"], { events: [event("<!-- x -->")] })("fix"));
   expect(fixRequest(s.store)).toBeUndefined();
   expect(s.last()).toContain("nothing to fix");
+});
+
+/** The same rig with a second chat that has no buttons, like Zalo. */
+function numbered() {
+  const r = rig();
+  const told: Card[] = [];
+  r.d.channels.push({
+    name: "zalo",
+    numbered: true,
+    split: (t) => [t],
+    send: async (t) => {
+      told.push({ text: t, buttons: [] });
+      return { ok: true };
+    },
+    sendCard: async (c) => {
+      told.push(c);
+      return { ok: true, messageRef: `z${told.length}` };
+    },
+  });
+  const pick = (a: { id: string }, text?: string) =>
+    runAction(r.d, {
+      channel: "zalo",
+      messageRef: "",
+      actionId: a.id,
+      ...(text === undefined ? {} : { text }),
+    });
+  return { ...r, told, pick };
+}
+
+test("where a card cannot change, the outcome is sent and names the ticket", async () => {
+  const r = numbered();
+  const a = r.make(["take", "reply", "ignore"]);
+  await r.pick(a("reply"), "hi");
+  expect(r.told).toEqual([{ text: "✅ Replied on GitHub · shop-app #128", buttons: [] }]);
+  await r.pick(a("ignore"));
+  expect(r.told.at(-1)?.text).toBe("Ignored · shop-app #128");
+  expect(r.said).toEqual([]); // the other chat's card changed instead
+});
+
+test("a failed post says why and how to try again", async () => {
+  const r = numbered();
+  const a = r.make(["reply", "ignore"]);
+  r.st.post = { code: 1, stderr: "HTTP 502" };
+  await r.pick(a("reply"), "hi");
+  const c = r.told[0];
+  expect(c?.text).toContain("shop-app #128");
+  expect(c?.text).toContain("HTTP 502");
+  expect(c?.text).not.toContain("tap");
+  expect(c).toMatchObject({ code: "A1" });
+  expect(c?.buttons.map((b) => [b.n, b.label])).toEqual([
+    [1, "Reply"],
+    [2, "Ignore"],
+  ]);
+  expect(r.told).toHaveLength(1);
+});
+
+test("asking the bot brings its answer only", async () => {
+  const r = numbered();
+  let answers = true;
+  r.d.answer = async () => answers;
+  await r.pick(r.make(["post", "ask"])("ask"));
+  answers = false; // it said why by itself
+  await r.pick(r.make(["post", "ask"])("ask"));
+  expect(r.told).toEqual([]);
+});
+
+test("what a stopped daemon left is told once in each chat that cannot change its card", async () => {
+  const r = numbered();
+  const a = r.make(["reply"]);
+  const id = r.cards.action(a("reply").id)?.cardId as string;
+  for (const ref of ["z8", "z9"]) r.cards.sentAs(id, "zalo", ref);
+  r.cards.begin(a("reply").id, "one");
+  await recoverActions(r.d);
+  expect(r.told).toHaveLength(1);
+  expect(r.told[0]?.text).toContain("stopped halfway");
+  expect(r.told[0]?.code).toBe("A1");
+  const only = numbered();
+  const b = only.make(["reply"]);
+  only.cards.sentAs(only.cards.action(b("reply").id)?.cardId as string, "discord", "d1");
+  only.cards.begin(b("reply").id, "one");
+  await recoverActions(only.d);
+  expect(only.told).toEqual([]); // it was never shown there
+});
+
+test("Discord hears about an outcome through its card alone", async () => {
+  const r = numbered();
+  await r.act(r.make(["reply"])("reply"), "hi");
+  expect(r.said).toEqual([]);
+  expect(r.told).toEqual([]);
+  expect(r.last()).toContain("✅");
 });
