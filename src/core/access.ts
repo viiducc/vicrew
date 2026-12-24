@@ -48,9 +48,12 @@ export function normalizeRepo(s: string): string | undefined {
   return `${owner}/${name}`.toLowerCase();
 }
 
+/** The case-free key two spellings of one repo share. */
+export const repoKey = (r: string) => normalizeRepo(r) ?? r.toLowerCase();
+
 export function levelOf(table: AccessTable, repo: string): AccessLevel {
-  const want = normalizeRepo(repo) ?? repo.toLowerCase();
-  for (const [k, v] of Object.entries(table)) if ((normalizeRepo(k) ?? k.toLowerCase()) === want) return v;
+  const want = repoKey(repo);
+  for (const [k, v] of Object.entries(table)) if (repoKey(k) === want) return v;
   return "read";
 }
 
@@ -292,8 +295,6 @@ export function withAccess(
     return runner(cmd, opts);
   };
 }
-
-const repoKey = (r: string) => normalizeRepo(r) ?? r.toLowerCase();
 
 /** The level of every repo of a profile, keyed as the profile spells it: `access` when given, else derived from the roles. */
 export function resolveAccess(

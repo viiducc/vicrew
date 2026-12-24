@@ -8,7 +8,7 @@ import type { Worker } from "../adapters/worker/types";
 import type { Runner } from "../util/exec";
 import { AccessDenied, resolveAccess, withAccess } from "./access";
 import type { Profile } from "./config";
-import { checkCommand, type GuardOpts, tokenize } from "./guard";
+import { checkCommand, type GuardOpts, recordDenied, tokenize } from "./guard";
 import { type Action, decide } from "./loop";
 import { pickNextItems } from "./report";
 import type { Store } from "./state";
@@ -72,11 +72,7 @@ export function guardedRunner(runner: Runner, opts: GuardOpts, store: Store, now
   return async (cmd, o) => {
     const v = checkCommand(cmd, opts);
     if (!v.allow) {
-      store.addEvent({
-        ts: now(),
-        kind: "guard_denied",
-        detail: `${v.rule}: ${cmd.join(" ").slice(0, 200)}`,
-      });
+      recordDenied(store, now, v.rule, cmd);
       throw new Error(`guard blocked (${v.rule}): ${v.reason}`);
     }
     return runner(cmd, o);
@@ -108,12 +104,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
   };
   const checked = withAccess(d.runner, {
     table: resolveAccess(p),
-    onDenied: (cmd, v) =>
-      d.store.addEvent({
-        ts: d.now(),
-        kind: "guard_denied",
-        detail: `${v.rule}: ${cmd.join(" ").slice(0, 200)}`,
-      }),
+    onDenied: (cmd, v) => recordDenied(d.store, d.now, v.rule, cmd),
   });
   const run = guardedRunner(checked, guardOpts, d.store, d.now);
   const say = async (text: string) => {

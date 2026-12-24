@@ -179,3 +179,26 @@ test("access: contradictions, typos and unknown levels are refused", () => {
     expect(`${i?.path.join(".")}: ${i?.message}`, what).toContain(names);
   }
 });
+
+test("access: a full explicit table loads with work, reviewer and auto-merge on; the tracker may be a work repo", () => {
+  const p = ProfileSchema.parse({
+    ...accessBase,
+    work,
+    reviewer: { enabled: true, repos: ["o/app"], autoMerge: "squash", autoMergeRepos: ["o/app"] },
+    access: { "o/app": "write", "o/api": "read", "o/tickets": "comment" },
+  });
+  expect(resolveAccess(p)).toEqual({ "o/app": "write", "o/api": "read", "o/tickets": "comment" });
+  const same = ProfileSchema.parse({
+    ...accessBase,
+    tracker: { type: "github", repo: "o/app" },
+    work,
+  });
+  expect(resolveAccess(same)["o/app"]).toBe("write");
+  const cased = ProfileSchema.parse({
+    ...accessBase,
+    tracker: { type: "github", repo: "O/APP" },
+    work,
+  });
+  expect(Object.values(resolveAccess(cased)).filter((l) => l === "write")).toHaveLength(1);
+  expect(resolveAccess(cased)["O/APP"]).toBe("write");
+});

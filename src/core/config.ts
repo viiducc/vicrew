@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { atLeast, levelOf, normalizeRepo } from "./access";
+import { atLeast, levelOf, repoKey } from "./access";
 
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "must be HH:MM");
 
@@ -175,7 +175,7 @@ function validateAccess(
   bad: (path: (string | number)[], message: string) => void,
 ): void {
   const access = p.access ?? {};
-  const key = (r: string) => normalizeRepo(r) ?? r.toLowerCase();
+  const key = repoKey;
   const known = new Set([p.tracker.repo, ...p.vcs.repos].map(key));
   const seen = new Set<string>();
   for (const k of Object.keys(access)) {

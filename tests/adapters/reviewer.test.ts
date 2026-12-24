@@ -115,11 +115,13 @@ function rig(
     diff?: string;
     access?: Record<string, "read" | "comment" | "write">;
     repos?: string[];
+    notifyFails?: boolean;
   } = {},
 ) {
   const store = new Store(":memory:");
   const cmds: string[][] = [];
   const sent: string[] = [];
+  const logs: string[] = [];
   let modelCalls = 0;
   const runner: Runner = async (cmd) => {
     cmds.push(cmd);
@@ -137,7 +139,12 @@ function rig(
         : { summary: "sum", findings: (o.findings ?? []) as never }
     ),
   };
-  const notifier: Notifier = { send: async (t) => (sent.push(t), { ok: true }) };
+  const notifier: Notifier = {
+    send: async (t) => {
+      sent.push(t);
+      return o.notifyFails ? { ok: false, error: "zalo down" } : { ok: true };
+    },
+  };
   const deps = {
     profile: {
       ...cfg({ ...(o.repos ? { repos: o.repos } : {}), ...o.reviewer }),
@@ -149,9 +156,9 @@ function rig(
     notifier,
     visual: { setState: () => {} },
     now: () => 1,
-    log: () => {},
+    log: (m: string) => void logs.push(m),
   };
-  return { deps, cmds, sent, store, calls: () => modelCalls };
+  return { deps, logs, cmds, sent, store, calls: () => modelCalls };
 }
 const has = (cmds: string[][], ...parts: string[]) => cmds.some((c) => parts.every((p) => c.includes(p)));
 
@@ -369,4 +376,26 @@ test("access: a read repo gets no comment; the owner hears once and the other re
   await runReviewTick(r.deps);
   expect(r.calls()).toBe(calls); // handled commits are not reviewed again
   expect(r.sent.filter((t) => t.includes("o/web")).length).toBe(1);
+});
+
+test("access: every PR of a refused repo is handled, one message each at most", async () => {
+  const r = rig({ prs: [pr(7), pr(8)], repos: ["o/web"], access: { "o/web": "read" } });
+  await runReviewTick(r.deps);
+  expect(r.cmds.some((c) => c[2] === "comment")).toBe(false);
+  expect(r.sent.length).toBe(2);
+  await runReviewTick(r.deps);
+  expect(r.sent.length).toBe(2);
+});
+
+test("access: a refusal notice that cannot be sent is logged", async () => {
+  const r = rig({ prs: [pr(7)], access: { "o/web": "read" }, notifyFails: true });
+  await runReviewTick(r.deps);
+  expect(r.logs.some((l) => l.includes("zalo down"))).toBe(true);
+});
+
+test("access: a refused merge is reported to the owner", async () => {
+  const r = rig({ prs: [pr(7)], reviewer: { autoMerge: "squash" }, access: { "o/web": "comment" } });
+  await runReviewTick(r.deps);
+  expect(r.cmds.some((c) => c[2] === "merge")).toBe(false);
+  expect(r.sent.some((t) => t.includes("Not allowed to merge"))).toBe(true);
 });

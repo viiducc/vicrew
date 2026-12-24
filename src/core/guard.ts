@@ -499,3 +499,13 @@ export function checkCommand(cmd: string | string[], o: GuardOpts): Verdict {
   }
   return ALLOW;
 }
+
+/** Records a refused command as a `guard_denied` event. */
+export function recordDenied(
+  store: { addEvent: (e: { ts: number; kind: string; detail: string }) => unknown },
+  now: () => number,
+  rule: string,
+  cmd: string[],
+): void {
+  store.addEvent({ ts: now(), kind: "guard_denied", detail: `${rule}: ${cmd.join(" ").slice(0, 200)}` });
+}

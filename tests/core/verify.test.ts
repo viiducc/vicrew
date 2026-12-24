@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AccessDenied } from "../../src/core/access";
 import { compareObservations, runVerify } from "../../src/core/verify";
 import type { Runner } from "../../src/util/exec";
 
@@ -149,4 +150,18 @@ test("JSON on the last line is accepted when the script logs before it", async (
     cfg: cmpCfg(),
   });
   expect(r.status).toBe("pass");
+});
+
+test("runVerify: a refused command is not turned into a failed comparison", async () => {
+  const run: Runner = async () => {
+    throw new AccessDenied('o/api is "read"; this needs "write"');
+  };
+  const compare = {
+    reference: "node ref.js",
+    actual: "node act.js",
+    tolerance: 0,
+    relativeTolerance: 0,
+    timeoutSec: 5,
+  };
+  await expect(runVerify({ run, cwd: tmp(), cfg: cfg({ compare }) })).rejects.toBeInstanceOf(AccessDenied);
 });

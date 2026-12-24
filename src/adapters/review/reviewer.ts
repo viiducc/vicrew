@@ -1,5 +1,6 @@
 import { AccessDenied, resolveAccess, withAccess } from "../../core/access";
 import type { Profile } from "../../core/config";
+import { recordDenied } from "../../core/guard";
 import type { Store } from "../../core/state";
 import { renderAlert, renderReviewResult } from "../../core/templates";
 import type { Runner } from "../../util/exec";
@@ -56,6 +57,21 @@ export function checkReviewerCommand(
   return no(`gh pr ${sub} is not allowed for the reviewer`);
 }
 
+function refusedText(
+  what: "approve" | "merge",
+  repo: string,
+  n: string,
+  reason: string,
+  lang: "vi" | "en",
+): [string, string] {
+  return lang === "vi"
+    ? [
+        `Không được phép ${what === "merge" ? "merge" : "approve"} ${repo} #${n}: ${reason}.`,
+        "Nâng quyền của repo trong access nếu muốn cho phép.",
+      ]
+    : [`Not allowed to ${what} ${repo} #${n}: ${reason}.`, "Raise the repo's level in access to allow it."];
+}
+
 type Row = {
   number: number;
   title: string;
@@ -80,17 +96,16 @@ export async function runReviewTick(d: ReviewDeps): Promise<void> {
   const lang = p.language;
   const run0 = withAccess(d.runner, {
     table: resolveAccess(p),
-    onDenied: (cmd, v) =>
-      d.store.addEvent({
-        ts: d.now(),
-        kind: "guard_denied",
-        detail: `${v.rule}: ${cmd.join(" ").slice(0, 200)}`,
-      }),
+    onDenied: (cmd, v) => recordDenied(d.store, d.now, v.rule, cmd),
   });
   const run: Runner = async (cmd, o) => {
     const v = checkReviewerCommand(cmd, { autoMerge: cfg.autoMerge === "squash" });
     if (!v.allow) throw new Error(`reviewer guard blocked: ${v.reason}`);
     return run0(cmd, o);
+  };
+  const tell = async (what: string, action: string) => {
+    const r = await d.notifier.send(renderAlert({ what, action }, lang));
+    if (!r.ok) d.log(`review: notify failed: ${r.error}`);
   };
   const dayKey = `review:day:${day(d.now())}`;
   let reviewedThisTick = 0;
@@ -212,20 +227,13 @@ export async function runReviewTick(d: ReviewDeps): Promise<void> {
         d.log(`review: ${repo} #${n} not posted: ${e.reason}`);
         d.store.setKv(doneKey, pr.headRefOid);
         d.visual.setState("reviewer", "blocked", `${repo} #${n}`);
-        await d.notifier.send(
-          renderAlert(
-            {
-              what:
-                lang === "vi"
-                  ? `Không được phép bình luận trên ${repo} #${n}: ${e.reason}.`
-                  : `Not allowed to comment on ${repo} #${n}: ${e.reason}.`,
-              action:
-                lang === "vi"
-                  ? "Nâng quyền của repo trong access nếu muốn review; commit này không được review lại."
-                  : "Raise the repo's level in access to review it; this commit is not reviewed again.",
-            },
-            lang,
-          ),
+        await tell(
+          lang === "vi"
+            ? `Không được phép bình luận trên ${repo} #${n}: ${e.reason}.`
+            : `Not allowed to comment on ${repo} #${n}: ${e.reason}.`,
+          lang === "vi"
+            ? "Nâng quyền của repo trong access nếu muốn review; commit này không được review lại."
+            : "Raise the repo's level in access to review it; this commit is not reviewed again.",
         );
         continue;
       }
@@ -240,6 +248,7 @@ export async function runReviewTick(d: ReviewDeps): Promise<void> {
           if (r.code !== 0) d.log(`review: approve ${repo} #${n} refused: ${r.stderr.trim().slice(0, 120)}`);
         } catch (e) {
           d.log(`review: approve failed: ${e instanceof Error ? e.message : String(e)}`);
+          if (e instanceof AccessDenied) await tell(...refusedText("approve", repo, n, e.reason, lang));
         }
       }
       const promotion = PROTECTED.includes(pr.headRefName);
@@ -256,6 +265,7 @@ export async function runReviewTick(d: ReviewDeps): Promise<void> {
           await run(["gh", "pr", "merge", n, "--repo", repo, "--squash"], { timeoutMs: 60_000 });
         } catch (e) {
           d.log(`review: merge failed: ${e instanceof Error ? e.message : String(e)}`);
+          if (e instanceof AccessDenied) await tell(...refusedText("merge", repo, n, e.reason, lang));
         }
       }
       const r = await d.notifier.send(

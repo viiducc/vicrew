@@ -41,12 +41,14 @@ function rig(
     wake?: boolean;
     prsOverride?: PrSource;
     pushUrl?: string;
+    failPush?: boolean;
   } = {},
 ) {
   const store = new Store(":memory:");
   const cmds: string[] = [];
   const cmdsRaw: string[][] = [];
   const sent: string[] = [];
+  const logs: string[] = [];
   const states: string[] = [];
   const calls = { listOpen: 0, implement: 0, feedback: [] as (string | undefined)[], signals: 0 };
   const runner: Runner = async (cmd) => {
@@ -54,6 +56,7 @@ function rig(
     cmdsRaw.push(cmd);
     if (cmd.includes("get-url"))
       return { code: 0, stdout: `${o.pushUrl ?? "git@github.com:o/web.git"}\n`, stderr: "" };
+    if (o.failPush && cmd[0] === "git" && cmd[1] === "push") throw new Error("network down");
     const isCheck = cmd[0] === "bun" && cmd[1] === "test";
     if (cmd[0] === "bunx")
       return { code: o.verifyFail ? 1 : 0, stdout: "", stderr: o.verifyFail ? "cart total mismatch" : "" };
@@ -89,9 +92,9 @@ function rig(
     ),
     knowledge: { add: (n: unknown) => (knowledge.notes.push(n), "p") },
     now: () => Date.UTC(2026, 11, 13),
-    log: () => {},
+    log: (m: string) => void logs.push(m),
   };
-  return { deps, store, cmds, cmdsRaw, sent, states, calls, knowledge };
+  return { deps, store, logs, cmds, cmdsRaw, sent, states, calls, knowledge };
 }
 
 test("idle with no change: no model call, no ticket listing, no messages", async () => {
@@ -452,4 +455,21 @@ test("access: a checkout that points at another repo is never pushed; the job go
   expect(r.store.eventsBetween(0, Number.MAX_SAFE_INTEGER).some((e) => e.kind === "guard_denied")).toBe(true);
   expect(r.sent.some((t) => t.includes("repo-access"))).toBe(true);
   expect(r.store.getKv("work:job")).toBe("");
+});
+
+// Enabled once the push-URL fix in access.ts is merged: a token in a push URL must never reach chat, logs or events.
+test.todo("access: a token in the push URL appears in no message, log line or event", async () => {
+  const r = rig({
+    items: [item(51)],
+    pushUrl: "https://x-access-token:FAKE_TOKEN_123@github.com/o/api.git",
+  });
+  await runWorkTick(r.deps);
+  const events = r.store.eventsBetween(0, Number.MAX_SAFE_INTEGER).map((e) => JSON.stringify(e));
+  for (const text of [...r.sent, ...r.logs, ...events]) expect(text).not.toContain("FAKE_TOKEN_123");
+});
+
+test("an error that is not a refusal still fails the tick and keeps the job", async () => {
+  const r = rig({ items: [item(51)], failPush: true });
+  await expect(runWorkTick(r.deps)).rejects.toThrow(/network down/);
+  expect(r.store.getKv("work:job")).toContain("bot/51-");
 });
