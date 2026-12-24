@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { checkAccess, resolveAccess } from "../../../src/core/access";
+import { Cards } from "../../../src/core/chat/cards";
 import { ProfileSchema } from "../../../src/core/config";
 import { forgetUnwatched, runEventsTick } from "../../../src/core/events/tick";
 import { Store } from "../../../src/core/state";
@@ -45,17 +46,24 @@ function rig() {
       updated_at: t,
     });
   };
+  const send = async (t: string) => {
+    sent.push(plain(t));
+    return { ok: true };
+  };
   const tick = (settleMs?: number) =>
     runEventsTick({
       profile,
       store,
       runner,
-      channel: {
-        send: async (t) => {
-          sent.push(plain(t));
-          return { ok: true };
+      channels: [
+        {
+          name: "zalo",
+          split: (t) => [t],
+          send,
+          sendCard: (c) => send(`${c.text}\n\n${c.url}`),
         },
-      },
+      ],
+      cards: new Cards(store, () => st.now),
       summarizer: {
         summarize: async (t) => ({ text: t.map((x) => x.body).join(" / "), todo: [], excerpt: false }),
       },

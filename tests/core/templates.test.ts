@@ -116,8 +116,6 @@ test("event card: exact text of a comment, with its title in bold and what to do
       "👉 Cần làm:",
       "• Sửa trước khi merge",
       "• Thêm test",
-      "",
-      "https://github.com/acme/shop-web/pull/42",
     ].join("\n"),
   );
   const { text, runs } = parseStyled(renderEvent({ events: [e], summary: s }, "vi"));
@@ -125,8 +123,8 @@ test("event card: exact text of a comment, with its title in bold and what to do
     ["bold", "Tổng tiền sai khi có giảm giá"],
     ["bold", "Cần làm:"],
   ]);
-  expect(card([e], sum("Bắt đầu", [], true))).toContain("\n\nTrích: Bắt đầu\n\n");
-  expect(card([e], sum("Start", [], true), "en")).toContain("\n\nExcerpt: Start\n\n");
+  expect(card([e], sum("Bắt đầu", [], true))).toEndWith("\n\nTrích: Bắt đầu");
+  expect(card([e], sum("Start", [], true), "en")).toEndWith("\n\nExcerpt: Start");
 });
 
 test("event card: icon and second line say what happened, in both languages", () => {
@@ -160,8 +158,6 @@ test("event card: no links from the title, no empty blocks, and a fallback when 
   expect(card([t], sum(""), "en").split("\n")).toEqual([
     "🆕 Total wrong x",
     "Lan opened a ticket · shop-tickets #51",
-    "",
-    "https://github.com/acme/shop-web/pull/42",
   ]);
   expect(card([event({ title: "" })], sum("s"), "en")).toStartWith("💬 shop-web #42\nLan commented\n\ns");
   expect(card([event({ title: "[Bug]" })], sum("s"), "en")).toStartWith("💬 [Bug]\n");

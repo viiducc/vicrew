@@ -305,7 +305,7 @@ test("events go to the chat itself, not through the shared daily cap", () => {
   const c = compose(p, {}, dir);
   expect(c.channels.map((x) => x.name)).toEqual(["zalo"]);
   expect(c.channels[0]).not.toBeInstanceOf(GuardedNotifier);
-  expect(composeEvents(p, c, () => {}).channel).not.toBe(c.notifier);
+  expect(composeEvents(p, c, () => {}).channels).toBe(c.channels);
 });
 
 test("run and doctor ask only for the secrets of the channels in use", async () => {

@@ -152,7 +152,7 @@ export function renderAlert(a: { what: string; action: string }, lang: Lang): st
 }
 
 /** The page itself: the part after # makes a link three lines long on a phone. */
-const pageUrl = (url: string) => url.split("#")[0] as string;
+export const pageUrl = (url: string) => url.split("#")[0] as string;
 const authorsOf = (events: InboxEvent[]) => {
   const { shown, more } = capList([...new Set(events.map((e) => e.author))], 3);
   return shown.join(", ") + (more ? ` +${more}` : "");
@@ -166,7 +166,7 @@ const countOf = (events: InboxEvent[], lang: Lang) => {
     : `${n} ${L(lang, "cập nhật", n === 1 ? "update" : "updates")}`;
 };
 
-/** One card for the events of one ticket or PR. The summary is already plain text. */
+/** One card for the events of one ticket or PR, without its link. The summary is already plain text. */
 export function renderEvent(g: { events: InboxEvent[]; summary: Summary }, lang: Lang): string {
   const { events, summary } = g;
   const first = events[0] as InboxEvent;
@@ -196,7 +196,6 @@ export function renderEvent(g: { events: InboxEvent[]; summary: Summary }, lang:
     summary.todo.length
       ? [`👉 ${bold(L(lang, "Cần làm:", "To do:"))}`, ...summary.todo.map((x) => bullet(x, 0))]
       : [],
-    [pageUrl(first.url)],
   );
 }
 
@@ -392,7 +391,7 @@ export const SAMPLES: Record<TemplateName, (lang: Lang) => string> = {
       lang,
     ),
   event: (lang) =>
-    renderEvent(
+    `${renderEvent(
       {
         events: [sampleEvent],
         summary: {
@@ -406,7 +405,7 @@ export const SAMPLES: Record<TemplateName, (lang: Lang) => string> = {
         },
       },
       lang,
-    ),
+    )}\n\n${pageUrl(sampleEvent.url)}`,
   "event-digest": (lang) =>
     renderEventDigest(
       [

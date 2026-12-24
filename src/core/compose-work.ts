@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import { FanOut } from "../adapters/notify/fanout";
 import { ClaudeReviewer, type ReviewDeps } from "../adapters/review/reviewer";
 import { formatScan, runScan } from "../adapters/scan/run";
 import { ClaudeSummarizer } from "../adapters/summary/claude";
@@ -7,6 +6,7 @@ import { GithubPrSource } from "../adapters/vcs/prs";
 import type { Visual } from "../adapters/visual/types";
 import { ClaudeWorker } from "../adapters/worker/claude";
 import { bunRunner, type Runner } from "../util/exec";
+import { Cards } from "./chat/cards";
 import type { Composed } from "./compose";
 import type { Profile } from "./config";
 import type { EventsDeps } from "./events/tick";
@@ -82,10 +82,8 @@ export function composeEvents(
     profile,
     store: c.store,
     runner,
-    channel: new FanOut(
-      c.channels.map((x) => ({ name: x.name, to: x })),
-      log,
-    ),
+    channels: c.channels,
+    cards: new Cards(c.store, Date.now),
     summarizer: new ClaudeSummarizer(runner, { model: profile.events.summaryModel }),
     now: Date.now,
     log,

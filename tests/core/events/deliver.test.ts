@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Card, Channel } from "../../../src/adapters/notify/types";
+import { Cards } from "../../../src/core/chat/cards";
 import { deliverEvents } from "../../../src/core/events/deliver";
 import { Inbox } from "../../../src/core/events/inbox";
 import type { InboxEvent } from "../../../src/core/events/types";
@@ -20,7 +22,26 @@ function rig(o: { dailyCap?: number; path?: string } = {}) {
   const summarized: string[][] = [];
   const st = { now: T0, down: false, refuse: "" };
   let id = 0;
+  const shown: { card: Card; key?: string }[] = [];
+  const send = async (t: string) => {
+    if (st.down || (st.refuse && t.includes(st.refuse))) return { ok: false, error: "down" };
+    sent.push(plain(t));
+    return { ok: true };
+  };
+  const first: Channel = {
+    name: "zalo",
+    split: (t) => [t],
+    send,
+    sendCard: async (card, x) => {
+      shown.push({ card, ...x });
+      return send(`${card.text}\n\n${card.url}`);
+    },
+  };
+  const channels = [first];
   return {
+    channels,
+    shown,
+    cards: () => new Cards(store, () => st.now),
     sent,
     logs,
     summarized,
@@ -51,13 +72,9 @@ function rig(o: { dailyCap?: number; path?: string } = {}) {
       deliverEvents({
         inbox,
         store,
-        channel: {
-          send: async (t) => {
-            if (st.down || (st.refuse && t.includes(st.refuse))) return { ok: false, error: "down" };
-            sent.push(plain(t));
-            return { ok: true };
-          },
-        },
+        channels,
+        cards: new Cards(store, () => st.now),
+        offer: () => ["reply", "ignore"],
         summarizer: {
           summarize: async (texts) => {
             summarized.push(texts.map((t) => t.body));
@@ -231,4 +248,51 @@ test("a new comment on a card that failed is summarized with the rest", async ()
   await r.run();
   expect(r.summarized.at(-1)).toHaveLength(2);
   expect(r.sent[0]).toContain("lan · 2 comments · web #1");
+});
+
+test("a card has buttons, remembers where it was sent, and keeps both through a retry", async () => {
+  const r = rig();
+  const refs = ["m1"];
+  r.channels.push({
+    name: "discord",
+    split: (t) => [t],
+    send: async () => ({ ok: true }),
+    sendCard: async () =>
+      r.st.down ? { ok: false, error: "down" } : { ok: true, messageRef: refs.shift() as string },
+  });
+  r.add(1);
+  r.st.now += 60 * SEC;
+  r.st.down = true;
+  await r.run();
+  r.st.down = false;
+  r.st.now += 120 * SEC;
+  await r.run();
+  expect(r.shown).toHaveLength(2);
+  expect(r.shown[1]).toEqual(r.shown[0] as (typeof r.shown)[0]);
+  expect(r.shown[0]?.card.buttons.map((b) => b.label)).toEqual(["Reply", "Ignore"]);
+  const card = r.cards().byMessage("discord", "m1");
+  expect(card?.id).toBe(r.shown[0]?.key as string);
+  expect(card).toMatchObject({ repo: "o/web", number: 1, isPr: true });
+  expect(card?.events[0]?.body).toBe("private words 1");
+});
+
+test("one working channel is enough; the other is logged and not sent old cards later", async () => {
+  const r = rig();
+  let got = 0;
+  r.channels.push({
+    name: "discord",
+    split: (t) => [t],
+    send: async () => ({ ok: true }),
+    sendCard: async () => ({ ok: true, messageRef: `m${++got}` }),
+  });
+  r.add(1);
+  r.st.now += 60 * SEC;
+  r.st.down = true;
+  await r.run();
+  r.st.down = false;
+  r.st.now += HOUR;
+  await r.run();
+  expect(got).toBe(1);
+  expect(r.sent).toEqual([]);
+  expect(r.logs.join()).toContain("not sent to zalo");
 });

@@ -45,7 +45,8 @@ export type WorkDeps = {
   log: (m: string) => void;
 };
 
-type Job = {
+/** The one ticket the crew is on, kept in the store between ticks. */
+export type Job = {
   id: string;
   title: string;
   url: string;
@@ -69,6 +70,11 @@ type Job = {
   /** A finished fix whose push failed for the network: push it again without another worker run. */
   unpushed?: boolean;
 };
+
+export function readJob(store: Store): Job | undefined {
+  const raw = store.getKv("work:job");
+  return raw ? (JSON.parse(raw) as Job) : undefined;
+}
 
 export function guardedRunner(runner: Runner, opts: GuardOpts, store: Store, now: () => number): Runner {
   return async (cmd, o) => {
@@ -131,10 +137,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
     const r = await d.notifier.send(text);
     if (!r.ok) d.log(`notify failed: ${r.error}`);
   };
-  const loadJob = (): Job | undefined => {
-    const raw = d.store.getKv("work:job");
-    return raw ? (JSON.parse(raw) as Job) : undefined;
-  };
+  const loadJob = () => readJob(d.store);
   const saveJob = (j: Job) => d.store.setKv("work:job", JSON.stringify(j));
   const endJob = (skip?: string) => {
     d.store.setKv("work:job", "");

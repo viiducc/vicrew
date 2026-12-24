@@ -1,11 +1,14 @@
 import { collectEvents } from "../../adapters/events/github";
-import type { Notifier } from "../../adapters/notify/types";
+import type { Channel } from "../../adapters/notify/types";
 import type { Summarizer } from "../../adapters/summary/claude";
 import { GithubPrSource } from "../../adapters/vcs/prs";
 import type { Runner } from "../../util/exec";
 import { repoKey } from "../access";
+import type { Cards } from "../chat/cards";
+import { offerActions } from "../chat/offer";
 import { eventDailyCap, eventRepos, type Profile } from "../config";
 import type { Store } from "../state";
+import { readJob } from "../work";
 import { cardKey, deliverEvents } from "./deliver";
 import { keepEvent } from "./filter";
 import { Inbox } from "./inbox";
@@ -14,8 +17,9 @@ export type EventsDeps = {
   profile: Profile;
   store: Store;
   runner: Runner;
-  /** The chat itself, without the shared daily cap: events have their own. */
-  channel: Notifier;
+  /** The chats themselves, without the shared daily cap: events have their own. */
+  channels: Channel[];
+  cards: Cards;
   summarizer: Summarizer;
   now: () => number;
   log: (m: string) => void;
@@ -72,10 +76,13 @@ export async function runEventsTick(d: EventsDeps): Promise<void> {
   } catch (e) {
     d.log(`events: nothing collected this time: ${e instanceof Error ? e.message : String(e)}`);
   }
+  d.cards.prune();
   await deliverEvents({
     inbox,
     store: d.store,
-    channel: d.channel,
+    channels: d.channels,
+    cards: d.cards,
+    offer: (events) => offerActions(events, p, readJob(d.store)),
     summarizer: d.summarizer,
     lang: p.language,
     timezone: p.timezone,
