@@ -457,8 +457,8 @@ test("access: a checkout that points at another repo is never pushed; the job go
   expect(r.store.getKv("work:job")).toBe("");
 });
 
-// Enabled once the push-URL fix in access.ts is merged: a token in a push URL must never reach chat, logs or events.
-test.todo("access: a token in the push URL appears in no message, log line or event", async () => {
+// A token in a push URL must never reach chat, logs or events.
+test("access: a token in the push URL appears in no message, log line or event", async () => {
   const r = rig({
     items: [item(51)],
     pushUrl: "https://x-access-token:FAKE_TOKEN_123@github.com/o/api.git",
