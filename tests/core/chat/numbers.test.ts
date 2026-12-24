@@ -317,3 +317,82 @@ test("a chat with buttons is left as it is", async () => {
   expect(takeRequests(r.store)).toEqual([]);
   expect(r.asked).toEqual(["1 A1"]);
 });
+
+test.each(["12", "00", "0.", "1)", "A1 1", "A2", "1 A2.", "1, A2", "1 A 2", "1A02", "#A2"])(
+  "%j is no reply: it is not posted, the wait goes on, and the way to post it is told",
+  async (words) => {
+    const r = rig();
+    r.card(51);
+    r.card(52);
+    await r.say("2 A1");
+    await r.say(words);
+    expect(r.bodies()).toEqual([]);
+    expect(takeRequests(r.store)).toEqual([]);
+    expect(r.last()?.text).toContain(`2 A1 ${words}`);
+    await r.say("the reply");
+    expect(r.bodies()).toEqual(["51 the reply"]);
+  },
+);
+
+test("a short reply without digits is still a reply", async () => {
+  const r = rig();
+  r.card(51);
+  await r.say("2 A1");
+  await r.say("👍");
+  expect(r.bodies()).toEqual(["51 👍"]);
+});
+
+test("a text for a reply that is used up is offered, never called posted", async () => {
+  const r = rig();
+  const { actions } = r.card(51);
+  await r.say("2 A1 first");
+  await r.say("2 A1 second thought");
+  expect(r.bodies()).toEqual(["51 first"]);
+  expect(r.last()?.text).toContain("Post to shop-tickets #51?");
+  expect(r.last()?.text).toContain("second thought");
+  await r.say(`1 ${r.last()?.code}`);
+  expect(r.bodies()).toEqual(["51 first", "51 second thought"]);
+  // answered elsewhere while the text was typed
+  const s = rig();
+  const reply = s.card(51).actions[1]?.id as string;
+  await s.say("2 A1");
+  s.cards.finish(reply, "done", "✅ Replied on GitHub");
+  await s.say("my words");
+  expect(s.last()?.text).toContain("my words");
+  expect(s.last()?.text).not.toContain("✅");
+  expect(actions).toHaveLength(3);
+});
+
+test("a reply that starts like a pick of another card is asked about", async () => {
+  const r = rig();
+  r.card(51);
+  r.card(52);
+  await r.say("2 A1");
+  await r.say("2 A2 paper size is wrong");
+  await r.say("2 A4 paper size is wrong");
+  expect(r.bodies()).toEqual([]);
+  expect(r.last()?.text).toContain("shop-tickets #51");
+  await r.say("the reply");
+  expect(r.bodies()).toEqual(["51 the reply"]);
+});
+
+test("a code of a card that was never shown in this chat is unknown", async () => {
+  const r = rig();
+  r.cards.create(
+    { repo: "acme/shop-tickets", number: 9, isPr: false, text: "Post?", url: "", events: [] },
+    ["post", "ask"],
+    "typed on Discord",
+  );
+  await r.say("1 A1");
+  expect(r.bodies()).toEqual([]);
+  expect(r.last()?.text).toContain("no message A1");
+});
+
+test("after a failed post the message says how to send the old or a new text", async () => {
+  const r = rig();
+  r.card(51);
+  r.st.post = { code: 1, stderr: "HTTP 502" };
+  await r.say("2 A1 first words");
+  expect(r.last()?.text).toContain("2 A1 sends the same text again");
+  expect(r.last()?.text).toContain("2 A1 <text>");
+});

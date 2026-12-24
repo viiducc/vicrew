@@ -148,3 +148,12 @@ test("typing never fails loudly", async () => {
   await new ZaloNotifier({ token: "t", chatId: "1", fetch: fake }).typing();
   expect(calls).toEqual(['sendChatAction {"chat_id":"1","action":"typing"}']);
 });
+
+test("a card that arrived without an id gets one, so it is known to be in this chat", async () => {
+  const f = (async () => new Response("{}")) as unknown as typeof fetch;
+  const z = new ZaloNotifier({ token: "t", chatId: "1", fetch: f });
+  const [a, b] = [await z.sendCard({ text: "a", buttons: [] }), await z.sendCard({ text: "a", buttons: [] })];
+  expect(a.messageRef).toBeTruthy();
+  expect(a.messageRef).not.toBe(b.messageRef);
+  expect(await z.send("a")).toEqual({ ok: true });
+});

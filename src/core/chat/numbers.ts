@@ -26,6 +26,10 @@ export function parseNumber(text: string): { n: number; code?: string; rest?: st
   };
 }
 
+/** A mistyped pick such as `1, A2`, `0.` or `12`: digits, at most one letter, and signs. Too risky to post unasked. */
+const isPickLike = (words: string): boolean =>
+  /^(?=.*\d)\d*[a-z]?\d*$/i.test(words.replace(/[^\p{L}\p{N}]/gu, ""));
+
 /** Lets the owner pick actions by number in chats without buttons. Anything else is passed on. */
 export function withNumbers(d: ChatDeps): ChatDeps {
   const vi = d.lang === "vi";
@@ -57,6 +61,24 @@ export function withNumbers(d: ChatDeps): ChatDeps {
     const inTime = awaited !== undefined && passed <= REPLY_MS;
     const stopWaiting = () => d.store.setKv(key, "");
 
+    /** Shows the text with the choice to post it or to ask the bot, like an answer to that card. */
+    const offer = async (cardId: string, reply: string) => {
+      const ref = d.cards.messages(cardId).find((m) => m.channel === i.channel)?.ref;
+      await d.text?.({ ...i, text: reply, ...(ref ? { repliedTo: ref } : {}) });
+    };
+    /** Posts nothing and keeps waiting. */
+    const hold = (a: Awaited): Promise<void> => {
+      const card = d.cards.get(a.cardId);
+      const to = card ? where(card) : "GitHub";
+      const n = d.cards.actions(a.cardId).findIndex((x) => x.id === a.actionId) + 1;
+      const exact = `${n} ${card?.code} ${words}`;
+      return say(
+        vi
+          ? `Chưa đăng gì, vì đang chờ nội dung trả lời cho ${to}. Gửi nội dung, hoặc gửi 0 để hủy rồi chọn lại.\nNếu muốn đăng đúng dòng vừa rồi, gửi: ${exact}`
+          : `Nothing was posted: your reply to ${to} is awaited. Send the text, or send 0 to cancel and then pick again.\nTo post exactly what you just sent, send: ${exact}`,
+      );
+    };
+
     const pick = (card: StoredCard, n: number, reply?: string): Promise<void> => {
       const actions = d.cards.actions(card.id);
       const a = actions[n - 1];
@@ -73,6 +95,7 @@ export function withNumbers(d: ChatDeps): ChatDeps {
             : `Nothing was done. This number takes no text; send it alone: ${n} ${card.code}`,
         );
       }
+      if (reply !== undefined && a.state !== "open") return offer(card.id, reply);
       // a text kept from a failed try goes out again; one that is not open says what became of it
       if (reply !== undefined || a.state !== "open" || a.text) return run(a.id, reply);
       d.store.setKv(key, JSON.stringify({ actionId: a.id, cardId: card.id, from: at } satisfies Awaited));
@@ -85,8 +108,12 @@ export function withNumbers(d: ChatDeps): ChatDeps {
 
     const p = parseNumber(words);
     if (p?.code) {
+      const found = d.cards.byCode(p.code);
+      const card =
+        found && d.cards.messages(found.id).some((m) => m.channel === i.channel) ? found : undefined;
+      // a reply may start like a pick of another card: better to ask than to post it there
+      if (inTime && p.rest && card?.id !== awaited.cardId) return hold(awaited);
       stopWaiting();
-      const card = d.cards.byCode(p.code);
       if (card) return pick(card, p.n, p.rest);
       return say(
         vi
@@ -99,15 +126,7 @@ export function withNumbers(d: ChatDeps): ChatDeps {
       if (inTime) return say(vi ? "Đã hủy, chưa đăng gì." : "Cancelled, nothing was posted.");
       return say(vi ? "Không có gì để hủy." : "Nothing to cancel.");
     }
-    if (p && inTime) {
-      const card = d.cards.get(awaited.cardId);
-      const to = card ? where(card) : "GitHub";
-      return say(
-        vi
-          ? `Đang chờ nội dung trả lời cho ${to}, nên chưa làm gì với số ${p.n}. Gửi nội dung, gửi 0 để hủy, hoặc gửi số kèm mã, ví dụ 1 A7.`
-          : `Your reply to ${to} is awaited, so nothing was done with ${p.n}. Send the text, 0 to cancel, or a number with its code, such as 1 A7.`,
-      );
-    }
+    if (inTime && (p || isPickLike(words))) return hold(awaited);
     if (p) {
       const recent = d.cards.openSince(i.channel, at - RECENT_MS, at);
       const [only, ...others] = recent;
@@ -128,10 +147,10 @@ export function withNumbers(d: ChatDeps): ChatDeps {
     }
     if (!awaited) return d.text?.(i);
     stopWaiting();
-    if (inTime) return run(awaited.actionId, words);
-    // too late to post without asking: treated like an answer to that card
-    const ref = d.cards.messages(awaited.cardId).find((m) => m.channel === i.channel)?.ref;
-    return d.text?.({ ...i, ...(ref ? { repliedTo: ref } : {}) });
+    const a = d.cards.action(awaited.actionId);
+    // too late, or answered in the meantime: not posted without asking
+    if (!inTime || (a && a.state !== "open")) return offer(awaited.cardId, words);
+    return run(awaited.actionId, words);
   };
 
   return { ...d, text };

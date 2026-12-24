@@ -230,7 +230,7 @@ Rules, in this order, with `at = i.at ?? now()`:
 
 Touches the live bot and GitHub: ask before each part.
 
-- [ ] **Step 1:** With the live service still on the old version (it does not poll), run a script in the scratchpad that calls `getUpdates` for a few minutes while the owner sends "hi", a sticker and one message during a pause. Print field names, codes and types only, never the token or text. Record: list or object, quiet reply, whether the paused message arrived, repeats, and that the chat id matches.
+- [ ] **Step 1:** With the live service still on the old version (it does not poll), run a script in the scratchpad that calls `getUpdates` for a few minutes while the owner sends "hi", a sticker and one message during a pause. Print field names, codes and types only, never the token or text. Record: list or object, quiet reply, whether the paused message arrived, repeats, that `date` is in milliseconds, what a message with a link looks like, and that the chat id matches.
 - [ ] **Step 2:** Fix what differs from Task 2, test first.
 - [ ] **Step 3:** Run with a temporary profile whose only `comment` repo is one the owner names, with a test ticket: Ignore, Reply in two steps, Reply in one message, a bare `1` with two open cards, a question.
 - [ ] **Step 4:** Close the test ticket, delete the temporary profile, and report. Turning `chat.enabled` on in the live profile is a separate approval.

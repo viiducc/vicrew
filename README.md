@@ -131,14 +131,14 @@ Reply: 1 Take it · 2 Reply · 3 Ignore  (#A7)
 |---|---|
 | `1 A7` | runs action 1 of card A7 |
 | `1` | the same, when only one card of the last 30 minutes is open; otherwise the bot asks which |
-| `2 A7` | the bot waits 10 minutes; your next message is posted on that ticket or PR, as written |
+| `2 A7` | the bot waits 10 minutes; your next message is posted on that ticket or PR, as written. After a failed post it sends the kept text again |
 | `2 A7 I will fix it` | posted at once |
 | `0` | cancels the reply being waited for |
 | anything else | a question, answered in the chat |
 
 Turn it on with `vicrew channel add zalo --profile <name>` (pairs with a code, then asks), or with `"chat": { "enabled": true }` when the chat is already paired. `chat.enabled` is one switch for every chat. The actions, limits and privacy are those of [Discord](#discord-buttons-and-replies-off-by-default), with these differences:
 
-- **Not posted by surprise:** a number alone is never posted, not even while a reply is awaited. A text that comes after the 10 minutes is shown first, with the choice to post it.
+- **Not posted by surprise:** while a reply is awaited, a number, a code, or a text for another card is not posted; the bot asks. A text that comes after the 10 minutes is shown first, with the choice to post it.
 - **No line, no numbers:** a card from a `read` repo, where only ignoring is left, looks as it did before.
 - **Quota:** Zalo counts every message the bot sends (3,000 a month on the free plan): event cards (up to `events.dailyCap`), answers (up to `chat.maxPerDay`) and one confirmation per action.
 - **May miss messages:** vicrew asks Zalo for new messages, which Zalo recommends for development only. What you send while the machine sleeps may be lost; send it again when no answer comes.

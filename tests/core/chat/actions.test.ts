@@ -137,9 +137,11 @@ test("a reply is posted as written, once, and the card says so", async () => {
   expect(replyMarker("x")).toMatch(/^<!-- vicrew-reply:[0-9a-f]{12} -->$/);
   expect(r.last()).toContain("✅");
   expect(r.updates.at(-1)?.buttons.map((b) => b.label)).toEqual(["Fix", "Ignore"]);
+  await r.act(a("reply"), '-1 on "this"\n\n`x` $(y)'); // a second tap
+  expect(r.said.at(-1)).toBe("✅ Replied on GitHub");
   await r.act(a("reply"), "again");
   expect(r.posts()).toHaveLength(1);
-  expect(r.said.at(-1)).toContain("✅");
+  expect(r.said.at(-1)).toContain("Not posted");
 });
 
 test("on an issue it is an issue comment; two taps at once post one", async () => {
@@ -441,4 +443,15 @@ test("Discord hears about an outcome through its card alone", async () => {
   expect(r.said).toEqual([]);
   expect(r.told).toEqual([]);
   expect(r.last()).toContain("✅");
+});
+
+test("when the first try had arrived, a new wording is not called posted", async () => {
+  const r = rig();
+  const a = r.make(["reply"]);
+  r.st.post = { code: 1, stderr: "timeout" };
+  await r.act(a("reply"), "old words");
+  r.st.found = JSON.stringify([{ body: `old words\n\n${replyMarker(a("reply").id)}` }]);
+  await r.act(a("reply"), "new words");
+  expect(r.posts()).toHaveLength(1);
+  expect(r.last()).toContain("the new one was not posted");
 });

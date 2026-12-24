@@ -69,7 +69,13 @@ async function alreadyPosted(d: ChatDeps, card: StoredCard, a: StoredAction): Pr
   return r.code === 0 ? r.stdout.includes(replyMarker(a.id)) : undefined;
 }
 
-async function post(d: ChatDeps, p: Profile, card: StoredCard, a: StoredAction): Promise<Outcome> {
+async function post(
+  d: ChatDeps,
+  p: Profile,
+  card: StoredCard,
+  a: StoredAction,
+  reworded: boolean,
+): Promise<Outcome> {
   const vi = d.lang === "vi";
   const done: Outcome = { state: "done", result: vi ? "✅ Đã trả lời trên GitHub" : "✅ Replied on GitHub" };
   const text = a.text?.trim();
@@ -77,6 +83,13 @@ async function post(d: ChatDeps, p: Profile, card: StoredCard, a: StoredAction):
   if (a.result !== undefined) {
     // an earlier try may have arrived even though it looked failed
     const there = await alreadyPosted(d, card, a);
+    if (there && reworded)
+      return {
+        state: "done",
+        result: vi
+          ? "✅ Nội dung gửi lần trước đã lên GitHub rồi, nên chưa đăng nội dung mới"
+          : "✅ The earlier text had reached GitHub after all; the new one was not posted",
+      };
     if (there) return done;
     if (there === undefined)
       return {
@@ -181,14 +194,28 @@ async function refresh(d: ChatDeps, cardId: string): Promise<void> {
 }
 
 /** Says what came of an action in a chat that cannot change its card, with the numbers when it can be tried again. */
-async function tell(d: ChatDeps, name: ChannelName, cardId: string, out: Outcome): Promise<void> {
+async function tell(
+  d: ChatDeps,
+  name: ChannelName,
+  { cardId, id }: { cardId: string; id: string },
+  out: Outcome,
+): Promise<void> {
   const channel = d.channels.find((c) => c.name === name);
   const card = d.cards.get(cardId);
   if (!channel?.numbered || !card || !out.result) return;
   const where = `${shortRepo(card.repo)} #${card.number}`;
-  const again = out.state === "open" ? renderCard(card, d.cards.actions(cardId), d.lang) : undefined;
+  const actions = d.cards.actions(cardId);
+  const again = out.state === "open" ? renderCard(card, actions, d.lang) : undefined;
+  const a = actions.find((x) => x.id === id);
+  const pick = `${actions.findIndex((x) => x.id === id) + 1} ${again?.code}`;
+  const kept =
+    again?.code && a?.kind === "reply" && a.text
+      ? d.lang === "vi"
+        ? `\n${pick} để gửi lại nội dung cũ, ${pick} <nội dung> để thay bằng nội dung mới.`
+        : `\n${pick} sends the same text again, ${pick} <text> sends a new one.`
+      : "";
   const r = await channel.sendCard({
-    text: out.state === "done" ? `${out.result} · ${where}` : `${where}\n${out.result}`,
+    text: out.state === "done" ? `${out.result} · ${where}` : `${where}\n${out.result}${kept}`,
     ...(again?.code ? { code: again.code } : {}),
     buttons: again?.buttons ?? [],
   });
@@ -200,6 +227,8 @@ async function perform(
   card: StoredCard,
   a: StoredAction,
   from: { channel: ChannelName; messageRef: string },
+  /** The text differs from the one of the last try. */
+  reworded: boolean,
 ): Promise<Outcome> {
   const vi = d.lang === "vi";
   if (a.kind === "ignore") return { state: "done", result: vi ? "Đã bỏ qua" : "Ignored" };
@@ -221,7 +250,7 @@ async function perform(
   }
   if (a.kind === "take") return take(d, p, card);
   if (a.kind === "fix") return fix(d, p, card);
-  return post(d, p, card, a);
+  return post(d, p, card, a, reworded);
 }
 
 /** Runs what a button stands for, once, and shows the outcome on the card. */
@@ -242,8 +271,17 @@ export async function runAction(
     await say(vi ? "Nội dung đang trống, chưa đăng gì." : "The text is empty, so nothing was posted.");
     return;
   }
+  const reworded = i.text !== undefined && before.text !== undefined && i.text !== before.text;
   if (!d.cards.begin(before.id, i.text)) {
     await refresh(d, card.id);
+    if (i.text !== undefined && i.text !== before.text) {
+      await say(
+        vi
+          ? "⚠️ Chưa đăng nội dung vừa gửi: việc này đã xử lý rồi."
+          : "⚠️ Not posted: this was already handled before your text came.",
+      );
+      return;
+    }
     await say(
       before.result ??
         (before.state === "running"
@@ -259,7 +297,13 @@ export async function runAction(
   let out: Outcome;
   try {
     // `result` is from the last try: posting looks at it to know there was one
-    out = await perform(d, card, { ...before, ...(i.text === undefined ? {} : { text: i.text }) }, i);
+    out = await perform(
+      d,
+      card,
+      { ...before, ...(i.text === undefined ? {} : { text: i.text }) },
+      i,
+      reworded,
+    );
   } catch (e) {
     d.log(`chat: ${before.kind} failed: ${e instanceof Error ? e.message : String(e)}`);
     out = { state: "open", result: vi ? "⚠️ Có lỗi, hãy thử lại" : "⚠️ Something failed, please try again" };
@@ -272,7 +316,7 @@ export async function runAction(
       if (other.state === "open") d.cards.finish(other.id, "closed", other.result);
   await refresh(d, card.id);
   // an answer from the bot speaks for itself
-  if (!(before.kind === "ask" && out.state === "done")) await tell(d, i.channel, card.id, out);
+  if (!(before.kind === "ask" && out.state === "done")) await tell(d, i.channel, before, out);
 }
 
 /** Settles what a stopped daemon left half done. Nothing is posted here. */
@@ -293,8 +337,7 @@ export async function recoverActions(d: ChatDeps): Promise<void> {
           };
     d.cards.finish(a.id, out.state, out.result);
     await refresh(d, card.id);
-    for (const name of new Set(d.cards.messages(card.id).map((m) => m.channel)))
-      await tell(d, name, card.id, out);
+    for (const name of new Set(d.cards.messages(card.id).map((m) => m.channel))) await tell(d, name, a, out);
   }
 }
 

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Lang } from "../../core/format";
 import { parseStyled, type Style } from "../../core/style";
 import { ChatRefused } from "./refused";
@@ -191,7 +192,8 @@ export class ZaloNotifier implements Channel {
           : {}),
       });
       if (!r.ok) return { ok: false, error: r.error };
-      messageRef = (r.result as { message_id?: string } | undefined)?.message_id;
+      // an id of our own still tells that the card was shown here
+      messageRef = (r.result as { message_id?: string } | undefined)?.message_id ?? `sent:${randomUUID()}`;
     }
     return { ok: true, ...(messageRef ? { messageRef } : {}) };
   }
