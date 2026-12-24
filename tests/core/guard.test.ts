@@ -128,3 +128,89 @@ test("parseGhApi reads method, path and body flags in every form", () => {
   expect(parseGhApi(["repos/o/r", "--input", "x.json"]).method).toBe("POST");
   expect(parseGhApi(["repos/o/r", "-H", "Accept: x"]).method).toBe("GET");
 });
+
+test("fix r1: assignments and option values that look like programs cannot hide a command", () => {
+  no("env GIT_DIR=/srv/git git push origin main", "protected-branch");
+  no("env PATH=/opt/git gh pr merge 3", "no-merge");
+  no("sudo -u git gh pr merge 3", "no-merge");
+  no("sudo -u git git push origin develop", "protected-branch");
+  no("sudo -u bash gh pr merge 3", "no-merge");
+  no("xargs -I git gh pr merge git", "no-merge");
+  no("GH_TOKEN=x gh pr merge 3", "no-merge");
+  no("FOO=1 git push origin main", "protected-branch");
+  no("sudo -u git gh pr comment 1 --repo o/a --body x && gh pr merge 3", "no-merge");
+});
+
+test("fix r1: lines that cannot be judged plainly are refused when they mention gh or git", () => {
+  for (const c of [
+    "sleep 1 & gh pr merge 3",
+    "gh pr view 1 & git push origin main",
+    "(gh pr merge 3)",
+    "{ gh pr merge 3; }",
+    "echo $(gh pr merge 3)",
+    "echo `gh pr merge 3`",
+    "if true; then gh pr merge 3; fi",
+    "! gh pr merge 3",
+    "eval 'gh pr merge 3'",
+    "dash -c 'gh pr merge 3'",
+    "bash -c -e 'gh pr merge 3'",
+    "bash -c -- 'gh pr merge 3'",
+    'bash -c "bash -c \\"gh pr merge 3\\""',
+    "g\\h pr merge 3",
+    "'g'h pr merge 3",
+    "gh pr view 1 'unterminated",
+  ])
+    no(c);
+  no("g\\h pr merge 3", "unclear-command");
+  no("(gh pr merge 3)", "unclear-command");
+  expect(simpleCommands("(gh pr merge 3)")).toBeUndefined();
+  expect(simpleCommands("bash -c 'x & gh pr view 1'")).toBeUndefined();
+  no(["bash", "-c", "x & git status"], "unclear-command");
+});
+
+test("fix r1: unclear lines that mention neither gh nor git keep today's behaviour", () => {
+  ok("(cd build && ls)");
+  ok("echo $(date) & sleep 1");
+  ok("bun test 2>&1 | tail -3");
+  ok("gh pr view 1 2>&1");
+});
+
+test("fix r1: an argv array is never re-tokenized", () => {
+  ok(["gh", "pr", "comment", "1", "--body", "a & b (c) $(d) `e`", "--repo", "o/a"]);
+  ok(["echo", "hi; gh pr merge 3"]);
+});
+
+test("fix r1: R5 reads stay allowed", () => {
+  ok("command -v gh");
+  ok("command -V gh");
+  ok("time cat notes/gh");
+  ok("sudo ls notes/git");
+});
+
+test("fix r1: simpleCommands sees every candidate behind wrappers", () => {
+  expect(simpleCommands("sudo -u git gh pr merge 3")?.some((c) => c[0] === "gh")).toBe(true);
+  expect(simpleCommands("env PATH=/opt/git gh pr view 1")).toEqual([["gh", "pr", "view", "1"]]);
+  expect(simpleCommands("FOO=1 git status")).toEqual([["git", "status"]]);
+});
+
+test("fix r1: gh api flags are parsed letter by letter", () => {
+  no("gh api -iXDELETE repos/o/r", "gh-write");
+  no("gh api -p -XGET repos/o/r/labels -f name=x", "gh-write");
+  no("gh api --preview --method=GET repos/o/r/labels -f name=x", "gh-write");
+  no("gh api --unknown-flag repos/o/r", "gh-write");
+  expect(parseGhApi(["-iXDELETE", "repos/o/r"]).method).toBe("DELETE");
+  expect(parseGhApi(["-p", "-XGET", "repos/o/r/labels", "-f", "name=x"])).toEqual({
+    method: "POST",
+    path: "repos/o/r/labels",
+  });
+  expect(parseGhApi(["--preview", "--method=GET", "repos/o/r", "-f", "a=b"]).method).toBe("POST");
+  expect(parseGhApi(["-p", "repos/o/app", "repos/o/api/issues/5/comments"]).path).toBe(
+    "repos/o/api/issues/5/comments",
+  );
+  expect(parseGhApi(["repos/o/app", "repos/o/api"]).method).toBe("?");
+  expect(parseGhApi(["repos/o/app/../api/x"]).path).toBe("");
+  expect(parseGhApi(["repos/o/app/%2e%2e/api/x"]).path).toBe("");
+  expect(parseGhApi(["--hostname", "ghe.example.com", "repos/o/r"]).path).toBe("");
+  expect(parseGhApi(["--hostname=github.com", "repos/o/r"]).path).toBe("repos/o/r");
+  expect(parseGhApi(["-i", "--paginate", "repos/o/r"])).toEqual({ method: "GET", path: "repos/o/r" });
+});

@@ -74,24 +74,47 @@ const TEXT_FLAGS = new Set([
 ]);
 const REPO_FLAGS = ["--repo", "-R"];
 
-function ghLevel(grp: string, sub: string, rest: string[]): AccessLevel {
-  if (grp === "api") {
-    const { method, path } = parseGhApi([sub, ...rest].filter(Boolean));
-    if (method === "GET") return "read";
-    return method === "POST" && COMMENT_PATH.test(path) ? "comment" : "write";
-  }
+function ghLevel(grp: string, sub: string): AccessLevel {
   if (grp === "search") return "read";
   if (READ_SUBS[grp]?.includes(sub)) return "read";
   if (COMMENT_SUBS[grp]?.includes(sub)) return "comment";
   return "write";
 }
 
+// flags known to take no value; a --repo right after any other flag may be that flag's value
+const BOOL_FLAGS = new Set([
+  "--approve",
+  "--request-changes",
+  "--comment",
+  "--squash",
+  "--merge",
+  "--rebase",
+  "--auto",
+  "--admin",
+  "--delete-branch",
+  "--draft",
+  "--fill",
+  "--web",
+  "--yes",
+  "--watch",
+  "--edit-last",
+  "--create-if-none",
+  "--no-maintainer-edit",
+  "--help",
+]);
+const BOOL_SHORT = "arsmdwfyc"; // letters of known boolean short flags
+const isBoolFlag = (a: string) =>
+  a.startsWith("--") ? BOOL_FLAGS.has(a) : [...a.slice(1)].every((c) => BOOL_SHORT.includes(c));
+
 /** Repos a `gh` call names: --repo/-R values, plus GitHub URLs among its non-text arguments. */
 function ghRepos(args: string[]): string[] {
   const repos = new Set<string>();
   let explicit = false;
+  let pending = false; // the previous token was a flag that may still be waiting for its value
   for (let i = 0; i < args.length; i++) {
     const a = args[i] as string;
+    const wasPending = pending;
+    pending = false;
     let name = a;
     let val: string | undefined;
     if (a.startsWith("--")) {
@@ -105,12 +128,15 @@ function ghRepos(args: string[]): string[] {
       val = a.slice(2);
     }
     if (REPO_FLAGS.includes(name)) {
+      if (wasPending) return []; // it may be the value of the flag before it, not a target
       explicit = true;
       const repo = normalizeRepo(val ?? args[++i] ?? "");
       if (!repo) return []; // a --repo we cannot read means the target is unknown
       repos.add(repo);
     } else if (TEXT_FLAGS.has(name)) {
       if (val === undefined) i++; // the value is free text: never a target
+    } else if (a.startsWith("-") && !a.includes("=") && !isBoolFlag(a)) {
+      pending = true;
     } else if (/^(?:https?:\/\/|git@|ssh:\/\/|github\.com\/)/i.test(a)) {
       const repo = normalizeRepo(a);
       if (repo) repos.add(repo);
@@ -121,13 +147,14 @@ function ghRepos(args: string[]): string[] {
 
 /** What a `gh ...` argv needs: the level it writes at and the repos it names ([] = unknown target). */
 export function ghNeed(argv: string[]): { level: AccessLevel; repos: string[] } {
-  const [, grp = "", sub = "", ...rest] = argv;
-  const level = ghLevel(grp, sub, rest);
+  const [, grp = "", sub = ""] = argv;
   if (grp === "api") {
-    const { path } = parseGhApi([sub, ...rest].filter(Boolean));
+    const { method, path } = parseGhApi(argv.slice(2));
+    const level =
+      method === "GET" ? "read" : method === "POST" && COMMENT_PATH.test(path) ? "comment" : "write";
     const m = path.match(/^repos\/([^/]+)\/([^/]+)/);
     const repo = m ? normalizeRepo(`${m[1]}/${m[2]}`) : undefined;
     return { level, repos: repo ? [repo] : [] };
   }
-  return { level, repos: ghRepos(argv.slice(1)) };
+  return { level: ghLevel(grp, sub), repos: ghRepos(argv.slice(1)) };
 }

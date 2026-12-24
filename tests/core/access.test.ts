@@ -76,3 +76,26 @@ test("ghNeed: attached and = forms, and a rejected --repo value", () => {
   expect(need("gh pr comment 1 --repo o/a --repo https://gitlab.com/o/b").repos).toEqual([]);
   expect(need("gh pr comment 1 --repo").repos).toEqual([]);
 });
+
+test("fix r1: text cannot supply a --repo", () => {
+  expect(need('gh pr comment 1 --body="hi --repo o/app now"').repos).toEqual([]);
+  expect(need('gh pr comment 1 --body "say \\" --repo o/app \\" ok"').repos).toEqual([]);
+  expect(need("gh pr create --base develop --reviewer --repo=o/app").repos).toEqual([]);
+  expect(need("gh pr create --reviewer -R o/app").repos).toEqual([]);
+  expect(need("gh pr review 1 --approve --repo o/app").repos).toEqual(["o/app"]);
+  expect(need("gh pr merge 1 --squash --delete-branch -R o/app").repos).toEqual(["o/app"]);
+  expect(tokenize('--body="a b"')).toEqual(["--body=a b"]);
+});
+
+test("fix r1: gh api targets", () => {
+  expect(need("gh api -iXDELETE repos/o/r")).toEqual({ level: "write", repos: ["o/r"] });
+  expect(need("gh api -p -XGET repos/o/r/labels -f name=x")).toEqual({ level: "write", repos: ["o/r"] });
+  expect(need("gh api --preview --method=GET repos/o/r/labels -f name=x").level).toBe("write");
+  expect(need("gh api -p repos/o/app repos/o/api/issues/5/comments -f body=x")).toEqual({
+    level: "comment",
+    repos: ["o/api"],
+  }); // -p takes repos/o/app as its value
+  expect(need("gh api repos/o/app/../api/issues/5/comments -f body=x").repos).toEqual([]);
+  expect(need("gh api --hostname ghe.example.com repos/o/a/issues/1/comments -f body=x").repos).toEqual([]);
+  expect(need("gh api --bogus repos/o/a")).toEqual({ level: "write", repos: [] });
+});

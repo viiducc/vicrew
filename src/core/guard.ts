@@ -32,6 +32,10 @@ function splitSegments(line: string): string[] {
   let q: string | null = null;
   for (let i = 0; i < line.length; i++) {
     const ch = line[i] as string;
+    if (ch === "\\" && q !== "'" && i + 1 < line.length) {
+      cur += ch + line[++i];
+      continue;
+    }
     if (q) {
       cur += ch;
       if (ch === q) q = null;
@@ -50,10 +54,106 @@ function splitSegments(line: string): string[] {
   return segs.map((s) => s.trim()).filter(Boolean);
 }
 
+/** Shell-like words: quotes may join into a word (`--body="a b"` is one token); backslash escapes. */
 export function tokenize(s: string): string[] {
   const out: string[] = [];
-  for (const m of s.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)) out.push(m[1] ?? m[2] ?? m[3] ?? "");
+  let cur = "";
+  let has = false;
+  let q: string | null = null;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i] as string;
+    if (q) {
+      if (ch === q) q = null;
+      else if (q === '"' && ch === "\\" && i + 1 < s.length && '"\\$`'.includes(s[i + 1] as string))
+        cur += s[++i];
+      else cur += ch;
+    } else if (ch === '"' || ch === "'") {
+      q = ch;
+      has = true;
+    } else if (ch === "\\" && i + 1 < s.length) {
+      cur += s[++i];
+      has = true;
+    } else if (/\s/.test(ch)) {
+      if (has) out.push(cur);
+      cur = "";
+      has = false;
+    } else {
+      cur += ch;
+      has = true;
+    }
+  }
+  if (has) out.push(cur);
   return out;
+}
+
+const KEYWORDS = new Set([
+  "if",
+  "then",
+  "else",
+  "elif",
+  "fi",
+  "for",
+  "while",
+  "until",
+  "do",
+  "done",
+  "case",
+  "esac",
+  "select",
+  "function",
+  "{",
+  "}",
+  "!",
+  "[[",
+  "coproc",
+]);
+const isEnvAssign = (t: string) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(t);
+const baseName = (t: string | undefined) => (t ?? "").split("/").pop() ?? "";
+
+/**
+ * True when a line holds something a plain parse cannot judge (background `&`, subshells, substitutions,
+ * backslashes, keywords, eval, quotes joined inside a word, an open quote) AND it mentions gh or git.
+ */
+function isUnclear(line: string): boolean {
+  if (!/(^|[^A-Za-z0-9_-])(gh|git)($|[^A-Za-z0-9_-])/.test(line.replace(/["'\\]/g, ""))) return false;
+  let q: string | null = null;
+  let word = 0;
+  let prev = "";
+  let afterClose = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i] as string;
+    const next = line[i + 1] ?? "";
+    if (q) {
+      if (ch === q) {
+        q = null;
+        afterClose = true;
+      } else if (ch === "\\" || (q === '"' && (ch === "`" || (ch === "$" && next === "(")))) return true;
+      prev = ch;
+      continue;
+    }
+    if (ch === "\\" || ch === "`" || ch === "(" || ch === ")") return true;
+    if (ch === "&" && next !== "&" && next !== ">" && prev !== "&" && prev !== ">" && prev !== "<")
+      return true;
+    if (ch === '"' || ch === "'") {
+      if (afterClose || (word > 0 && prev !== "=")) return true;
+      q = ch;
+      word++;
+    } else if (/[\s;&|<>]/.test(ch)) {
+      word = 0;
+      afterClose = false;
+    } else {
+      if (afterClose) return true;
+      word++;
+    }
+    prev = ch;
+  }
+  if (q) return true;
+  for (const seg of splitSegments(line).map(tokenize)) {
+    const first = seg.find((t) => !isEnvAssign(t));
+    if (first !== undefined && KEYWORDS.has(first)) return true;
+    if (seg.some((t) => t === "{" || t === "}" || baseName(t) === "eval")) return true;
+  }
+  return false;
 }
 
 const refName = (spec: string) =>
@@ -81,54 +181,60 @@ function checkPush(args: string[], o: GuardOpts): Verdict {
   return ALLOW;
 }
 
-const GH_VALUE_FLAGS = new Set([
-  "-X",
+const API_SHORT_VALUE = "XHfFpqt";
+const API_LONG_VALUE = new Set([
   "--method",
-  "-H",
   "--header",
-  "-f",
-  "-F",
   "--field",
   "--raw-field",
+  "--preview",
   "--jq",
-  "-q",
   "--template",
-  "-t",
   "--input",
   "--hostname",
   "--cache",
 ]);
-const GH_BODY_FLAGS = new Set(["-f", "-F", "--field", "--raw-field", "--input"]);
+const API_LONG_BOOL = new Set(["--include", "--paginate", "--slurp", "--silent", "--verbose"]);
+const API_BODY = new Set(["f", "F", "--field", "--raw-field", "--input"]);
 
-/** Method and path of a `gh api` call; `args` follow `gh api`. Handles separate, `=` and attached short flags. */
+/**
+ * Method and path of a `gh api` call; `args` follow `gh api`. Short flags are read letter by letter.
+ * An unrecognised flag or a second path gives method "?" (treat as a write); a path that cannot be trusted
+ * (`.`/`..`/percent-encoded segment, or a host other than github.com) is "".
+ */
 export function parseGhApi(args: string[]): { method: string; path: string } {
   let method = "";
   let path = "";
   let hasBody = false;
+  let badHost = false;
+  const apply = (name: string, val: string) => {
+    if (name === "X" || name === "--method") method = val.toUpperCase();
+    else if (API_BODY.has(name)) hasBody = true;
+    else if (name === "--hostname" && val.toLowerCase() !== "github.com") badHost = true;
+  };
   for (let i = 0; i < args.length; i++) {
     const a = args[i] as string;
-    let name = a;
-    let val: string | undefined;
     if (a.startsWith("--")) {
       const eq = a.indexOf("=");
-      if (eq > 0) {
-        name = a.slice(0, eq);
-        val = a.slice(eq + 1);
+      const name = eq > 0 ? a.slice(0, eq) : a;
+      if (API_LONG_VALUE.has(name)) apply(name, eq > 0 ? a.slice(eq + 1) : (args[++i] ?? ""));
+      else if (!API_LONG_BOOL.has(a)) return { method: "?", path: "" };
+    } else if (a.startsWith("-") && a.length > 1) {
+      for (let j = 1; j < a.length; j++) {
+        const c = a[j] as string;
+        if (c === "i") continue;
+        if (!API_SHORT_VALUE.includes(c)) return { method: "?", path: "" };
+        apply(c, a.slice(j + 1) || (args[++i] ?? ""));
+        break;
       }
-    } else if (a.startsWith("-") && a.length > 2 && GH_VALUE_FLAGS.has(a.slice(0, 2))) {
-      name = a.slice(0, 2);
-      val = a.slice(2);
-    }
-    if (GH_VALUE_FLAGS.has(name)) {
-      if (val === undefined) val = args[++i] ?? "";
-      if (name === "-X" || name === "--method") method = val.toUpperCase();
-      else if (GH_BODY_FLAGS.has(name)) hasBody = true;
-    } else if (!a.startsWith("-") && !path) path = a;
+    } else if (path) return { method: "?", path: "" };
+    else path = a;
   }
   path = path
     .replace(/^https:\/\/api\.github\.com\//, "")
     .replace(/^\//, "")
     .replace(/[?#].*$/, "");
+  if (badHost || path.split("/").some((seg) => seg === "." || seg === ".." || seg.includes("%"))) path = "";
   return { method: method || (hasBody ? "POST" : "GET"), path };
 }
 
@@ -190,7 +296,7 @@ function checkGh(args: string[], o: GuardOpts): Verdict {
 }
 
 const WRAPPERS = new Set(["env", "nohup", "time", "nice", "command", "exec", "xargs", "sudo", "timeout"]);
-const SHELLS = new Set(["sh", "bash", "zsh"]);
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "csh", "tcsh", "fish"]);
 const KNOWN_PROGRAMS = new Set([
   "git",
   "gh",
@@ -207,32 +313,77 @@ const KNOWN_PROGRAMS = new Set([
   "serverless",
   "sls",
 ]);
-const baseName = (t: string | undefined) => (t ?? "").split("/").pop() ?? "";
-const isEnvAssign = (t: string) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(t);
+const dropAssigns = (argv: string[]) => {
+  let i = 0;
+  while (i < argv.length && isEnvAssign(argv[i] as string)) i++;
+  return argv.slice(i);
+};
 
-/** Innermost simple commands of one argv: wrappers and `sh -c` are removed. */
-function unwrap(argv: string[]): string[][] {
+/** Innermost simple commands of one argv; undefined when a script inside cannot be judged. */
+function unwrap(argv0: string[]): string[][] | undefined {
+  const argv = dropAssigns(argv0);
+  if (!argv.length) return [];
   const bin = baseName(argv[0]);
   if (SHELLS.has(bin)) {
     const ci = argv.findIndex((t, i) => i > 0 && /^-[A-Za-z]*c[A-Za-z]*$/.test(t));
-    if (ci > 0) return simpleCommands(argv[ci + 1] ?? "");
+    if (ci > 0) {
+      // every later non-flag word is judged as a script: stricter, never looser
+      const out: string[][] = [];
+      for (const t of argv.slice(ci + 1)) {
+        if (t.startsWith("-")) continue;
+        const r = simpleCommands(t);
+        if (!r) return undefined;
+        out.push(...r);
+      }
+      return out;
+    }
   }
   if (WRAPPERS.has(bin)) {
     const rest = argv.slice(1);
-    const k = rest.findIndex((t) => {
+    if (bin === "command" && ["-v", "-V"].includes(rest[0] ?? "")) return [argv];
+    const head = rest.findIndex((t) => !isEnvAssign(t));
+    if (head >= 0 && READ_ONLY.has(baseName(rest[head]))) return [rest.slice(head)];
+    // every later gh, git, shell or deploy tool starts a candidate command; all of them are judged
+    const starts: number[] = [];
+    rest.forEach((t, i) => {
       const b = baseName(t);
-      return WRAPPERS.has(b) || SHELLS.has(b) || KNOWN_PROGRAMS.has(b);
+      if (!isEnvAssign(t) && (SHELLS.has(b) || KNOWN_PROGRAMS.has(b))) starts.push(i);
     });
-    const inner = k >= 0 ? rest.slice(k) : rest.filter((t) => !isEnvAssign(t));
-    if (inner.length) return unwrap(inner);
+    if (starts.length) {
+      const out: string[][] = [];
+      for (const i of starts) {
+        const r = unwrap(rest.slice(i));
+        if (!r) return undefined;
+        out.push(...r);
+      }
+      return out;
+    }
+    const inner = rest.filter((t) => !isEnvAssign(t));
+    return inner.length ? unwrap(inner) : [argv];
   }
   return [argv];
 }
 
-/** Splits a shell line (or argv) into simple commands, seeing through wrappers and `sh -c`. */
-export function simpleCommands(cmd: string | string[]): string[][] {
-  const segments = Array.isArray(cmd) ? [cmd] : splitSegments(cmd).map(tokenize);
-  return segments.flatMap((argv) => (argv.length ? unwrap(argv) : []));
+function segmentsOf(cmd: string | string[]): string[][] | undefined {
+  if (Array.isArray(cmd)) return [cmd];
+  return isUnclear(cmd) ? undefined : splitSegments(cmd).map(tokenize);
+}
+
+/**
+ * Splits a shell line (or argv) into the innermost simple commands, seeing through wrappers and `sh -c`.
+ * Returns undefined when the line cannot be judged plainly (see isUnclear): the caller must refuse it.
+ * An argv array is never re-tokenized; only the script argument of a shell is parsed.
+ */
+export function simpleCommands(cmd: string | string[]): string[][] | undefined {
+  const segments = segmentsOf(cmd);
+  if (!segments) return undefined;
+  const out: string[][] = [];
+  for (const argv of segments) {
+    const r = unwrap(argv);
+    if (!r) return undefined;
+    out.push(...r);
+  }
+  return out;
 }
 
 function checkRules(argv: string[], o: GuardOpts): Verdict {
@@ -275,12 +426,19 @@ function checkSimple(argv: string[], o: GuardOpts): Verdict {
 
 /** Decides whether the crew may run a command. Accepts an argv array or a shell line. */
 export function checkCommand(cmd: string | string[], o: GuardOpts): Verdict {
-  const segments = Array.isArray(cmd) ? [cmd] : splitSegments(cmd).map(tokenize);
+  const unclear = deny(
+    "unclear-command",
+    "this command line cannot be judged plainly; run one plain command at a time",
+  );
+  const segments = segmentsOf(cmd);
+  if (!segments) return unclear;
   for (const argv of segments) {
     // profile and global-config rules see the original arguments, then every innermost command
     const r = checkRules(argv, o);
     if (!r.allow) return r;
-    for (const inner of unwrap(argv)) {
+    const inners = unwrap(argv);
+    if (!inners) return unclear;
+    for (const inner of inners) {
       const v = checkRules(inner, o);
       if (!v.allow) return v;
       const w = checkSimple(inner, o);
