@@ -139,6 +139,16 @@ const BaseProfile = z.object({
     repos: z.array(z.string().min(1)).min(1),
     integrationBranch: z.string().min(1),
   }),
+  events: z
+    .object({
+      enabled: z.boolean().default(false),
+      pollSeconds: z.number().int().min(60).default(120),
+      repos: z.array(z.string().min(1)).min(1).optional(),
+      dailyCap: z.number().int().positive().default(30),
+      ignoreAuthors: z.array(z.string().min(1)).default([]),
+      summaryModel: z.string().min(1).default("haiku"),
+    })
+    .default({ enabled: false, pollSeconds: 120, dailyCap: 30, ignoreAuthors: [], summaryModel: "haiku" }),
   access: z.record(z.string().min(1), z.enum(["read", "comment", "write"])).optional(),
 });
 
@@ -167,6 +177,10 @@ export const ProfileSchema = BaseProfile.superRefine((p, ctx) => {
       if (!p.work.repoPaths[r])
         bad(["work", "repoPaths", r], `repoPaths needs a local checkout path for ${r}`);
   }
+  const known = new Set([p.tracker.repo, ...p.vcs.repos].map(repoKey));
+  for (const r of p.events.repos ?? [])
+    if (!known.has(repoKey(r)))
+      bad(["events", "repos"], `${r} is not a repo of this profile (the tracker or vcs.repos)`);
   if (p.access) validateAccess(p, bad);
 });
 
@@ -200,6 +214,12 @@ function validateAccess(
 }
 
 export type Profile = z.infer<typeof ProfileSchema>;
+
+/** The repos whose tickets, comments and reviews are told in chat, each once. Reading needs no access level. */
+export function eventRepos(p: Profile): string[] {
+  const all = p.events.repos ?? [p.tracker.repo, ...p.vcs.repos];
+  return all.filter((r, i) => all.findIndex((x) => repoKey(x) === repoKey(r)) === i);
+}
 
 export function loadProfile(path: string): Profile {
   const parsed = ProfileSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));

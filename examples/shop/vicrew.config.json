@@ -61,6 +61,13 @@
     "maxPerDay": 20,
     "autoMergeRepos": []
   },
+  "events": {
+    "enabled": false,
+    "pollSeconds": 120,
+    "dailyCap": 30,
+    "ignoreAuthors": ["dependabot"],
+    "summaryModel": "haiku"
+  },
   "verify": {
     "enabled": false,
     "runs": [

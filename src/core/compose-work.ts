@@ -1,12 +1,14 @@
 import { join } from "node:path";
 import { ClaudeReviewer, type ReviewDeps } from "../adapters/review/reviewer";
 import { formatScan, runScan } from "../adapters/scan/run";
+import { ClaudeSummarizer } from "../adapters/summary/claude";
 import { GithubPrSource } from "../adapters/vcs/prs";
 import type { Visual } from "../adapters/visual/types";
 import { ClaudeWorker } from "../adapters/worker/claude";
 import { bunRunner, type Runner } from "../util/exec";
 import type { Composed } from "./compose";
 import type { Profile } from "./config";
+import type { EventsDeps } from "./events/tick";
 import { Knowledge } from "./knowledge";
 import { collectSignals } from "./watch";
 import type { WorkDeps } from "./work";
@@ -64,6 +66,23 @@ export function composeReview(
     reviewer: new ClaudeReviewer(runner),
     notifier: c.notifier,
     visual,
+    now: Date.now,
+    log,
+  };
+}
+
+export function composeEvents(
+  profile: Profile,
+  c: Composed,
+  log: (m: string) => void,
+  runner: Runner = bunRunner,
+): EventsDeps {
+  return {
+    profile,
+    store: c.store,
+    runner,
+    channel: c.channel,
+    summarizer: new ClaudeSummarizer(runner, { model: profile.events.summaryModel }),
     now: Date.now,
     log,
   };

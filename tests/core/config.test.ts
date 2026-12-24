@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveAccess } from "../../src/core/access";
-import { loadProfile, loadSecrets, ProfileSchema } from "../../src/core/config";
+import { eventRepos, loadProfile, loadSecrets, ProfileSchema } from "../../src/core/config";
 import { profileDir } from "../../src/core/paths";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "vicrew-"));
@@ -201,4 +201,33 @@ test("access: a full explicit table loads with work, reviewer and auto-merge on;
   });
   expect(Object.values(resolveAccess(cased)).filter((l) => l === "write")).toHaveLength(1);
   expect(resolveAccess(cased)["O/APP"]).toBe("write");
+});
+
+test("events: off by default, with every default filled in", () => {
+  const want = {
+    enabled: false,
+    pollSeconds: 120,
+    dailyCap: 30,
+    ignoreAuthors: [],
+    summaryModel: "haiku",
+  };
+  expect(ProfileSchema.parse(minimal).events).toEqual(want);
+  expect(ProfileSchema.parse({ ...minimal, events: { enabled: true } }).events).toEqual({
+    ...want,
+    enabled: true,
+  });
+  expect(ProfileSchema.safeParse({ ...minimal, events: { pollSeconds: 30 } }).success).toBe(false);
+});
+
+test("events: repos must belong to the profile, and default to the tracker and every code repo once", () => {
+  const p = {
+    name: "demo",
+    tracker: { type: "github", repo: "o/ba" },
+    vcs: { type: "github", repos: ["o/app", "o/api", "O/BA"], integrationBranch: "develop" },
+  };
+  expect(eventRepos(ProfileSchema.parse(p))).toEqual(["o/ba", "o/app", "o/api"]);
+  expect(eventRepos(ProfileSchema.parse({ ...p, events: { repos: ["O/App"] } }))).toEqual(["O/App"]);
+  const bad = ProfileSchema.safeParse({ ...p, events: { repos: ["o/typo"] } });
+  expect(bad.error?.issues[0]?.path).toEqual(["events", "repos"]);
+  expect(bad.error?.issues[0]?.message).toContain("o/typo");
 });

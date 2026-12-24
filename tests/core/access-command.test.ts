@@ -220,3 +220,10 @@ test("F1: doctor judges every check and verify command without running any", asy
   expect(good.ok).toBe(true);
   expect(calls.every((c) => c.startsWith("gh auth status") || c.startsWith("gh repo view"))).toBe(true);
 });
+
+test("doctor names the watched repos when events are on", async () => {
+  const on = await doctorFor({ ...BASE, events: { enabled: true } }, () => ({ code: 0 }));
+  expect(on.lines).toContain("events: o/tickets, o/app, o/api");
+  const off = await doctorFor(BASE, () => ({ code: 0 }));
+  expect(off.lines.some((l) => l.startsWith("events:"))).toBe(false);
+});

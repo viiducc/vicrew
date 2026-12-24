@@ -236,3 +236,20 @@ test("access set changes the profile's file", async () => {
   expect(r.code).toBe(0);
   expect(JSON.parse(readFileSync(f, "utf8")).access["o/api"]).toBe("comment");
 });
+
+test("events: when off, says how to turn them on and exits 0", async () => {
+  const home = mkdtempSync(join(tmpdir(), "vicrew-cli-"));
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(join(home, "p"), { recursive: true });
+  writeFileSync(
+    join(home, "p", "vicrew.config.json"),
+    JSON.stringify({
+      name: "p",
+      tracker: { type: "github", repo: "o/r" },
+      vcs: { type: "github", repos: ["o/r"], integrationBranch: "develop" },
+    }),
+  );
+  const r = await runCli(["events", "--profile", "p"], home);
+  expect(r.code).toBe(0);
+  expect(r.err).toContain('"events": { "enabled": true }');
+});

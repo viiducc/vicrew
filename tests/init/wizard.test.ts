@@ -543,3 +543,36 @@ test("access: a tracker that is also a code repo in another case is asked once",
   expect(h.asked.filter((q) => /o\/app read\/comment\/write/i.test(q)).length).toBe(1);
   expect(accessOf(h)).toEqual({ "O/App": "write", "o/api": "read" });
 });
+
+const EVENTS_Q = "Tell you in chat about new tickets, comments and reviews? [y/N]: ";
+const WATCH_Q = "Watch which repos? (o/ba, o/app, o/api; blank = all): ";
+const OFF = ["off", "no", "no"]; // scan mode, reviewer, work loop
+
+test("events: asked in setup, off when left blank", async () => {
+  const h = harness({ answers: [...ANSWERS, ...OFF, ""] });
+  await runWizard(h.io, h.deps);
+  expect(h.asked).toContain(EVENTS_Q);
+  expect(h.asked).not.toContain(WATCH_Q);
+  expect(cfgOf(h).events.enabled).toBe(false);
+});
+
+test("events: yes and blank watches every repo, without pinning the list", async () => {
+  const h = harness({ answers: [...ANSWERS, ...OFF, "yes", ""] });
+  await runWizard(h.io, h.deps);
+  expect(h.asked).toContain(WATCH_Q);
+  expect(cfgOf(h).events.enabled).toBe(true);
+  expect(cfgOf(h).events.repos).toBeUndefined();
+});
+
+test("events: a list is saved, an unknown repo is asked again", async () => {
+  const h = harness({ answers: [...ANSWERS, ...OFF, "yes", "o/typo", "O/App, o/api"] });
+  await runWizard(h.io, h.deps);
+  expect(h.asked.filter((q) => q === WATCH_Q)).toHaveLength(2);
+  expect(cfgOf(h).events.repos).toEqual(["o/app", "o/api"]);
+});
+
+test("events: offered for read-only repos too", async () => {
+  const h = harness({ answers: [...HEAD, "", "", "", "", "no", "off", "yes", ""] });
+  await runWizard(h.io, h.deps);
+  expect(cfgOf(h).events.enabled).toBe(true);
+});

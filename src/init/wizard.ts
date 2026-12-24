@@ -437,6 +437,31 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
     }
   }
 
+  let events: { enabled: true; repos?: string[] } | undefined;
+  if (yes(await io.ask("Tell you in chat about new tickets, comments and reviews? [y/N]: "))) {
+    io.say(
+      "  Short messages, at most 30 a day besides the usual ones, then one digest an hour. The text of comments goes to Claude for the summary.",
+    );
+    const split = (v: string) =>
+      v
+        .split(",")
+        .map((x) => x.trim())
+        .filter(Boolean);
+    const find = (x: string) => accessRepos.find((r) => repoKey(r) === repoKey(x));
+    const answer = await askValid(
+      `Watch which repos? (${accessRepos.join(", ")}; blank = all): `,
+      "all",
+      (v) => v === "all" || (split(v).length > 0 && split(v).every(find)),
+      `Choose from: ${accessRepos.join(", ")}.`,
+    );
+    if (!answer) io.say("  Events NOT enabled.");
+    else
+      events = {
+        enabled: true,
+        ...(answer === "all" ? {} : { repos: split(answer).map((x) => find(x) as string) }),
+      };
+  }
+
   const config = {
     name,
     timezone: tz,
@@ -450,6 +475,7 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
     ...(reviewer ? { reviewer } : {}),
     ...(work ? { work } : {}),
     ...(work && verifyCfg ? { verify: verifyCfg } : {}),
+    ...(events ? { events } : {}),
   };
   const check = ProfileSchema.safeParse(config);
   if (!check.success) {

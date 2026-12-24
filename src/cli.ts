@@ -13,9 +13,10 @@ import { installOffice } from "./adapters/visual/office";
 import { runAccess } from "./core/access-command";
 import { runDoctor, runReport } from "./core/commands";
 import { compose } from "./core/compose";
-import { composeReview, composeWork } from "./core/compose-work";
-import { loadProfile, loadSecrets } from "./core/config";
+import { composeEvents, composeReview, composeWork } from "./core/compose-work";
+import { eventRepos, loadProfile, loadSecrets } from "./core/config";
 import { acquireLock, releaseLock, runDaemon } from "./core/daemon";
+import { runEventsTick } from "./core/events/tick";
 import { generateReport } from "./core/generate";
 import { isValidProfileName, profileDir } from "./core/paths";
 import { SAMPLES, TEMPLATE_NAMES } from "./core/templates";
@@ -27,7 +28,7 @@ import { getMe, waitForChatId } from "./init/zalo-setup";
 import { bunRunner } from "./util/exec";
 
 const USAGE =
-  "usage: vicrew <setup|doctor|access|run|report|work|review|status|scan|templates|office install> [--profile <name>] [--dry-run]";
+  "usage: vicrew <setup|doctor|access|run|report|work|review|events|status|scan|templates|office install> [--profile <name>] [--dry-run]";
 
 function officeInstall() {
   const home = homedir();
@@ -212,7 +213,7 @@ export async function main(argv: string[]): Promise<number> {
     return r.ok ? 0 : 1;
   }
 
-  if (cmd === "report" || cmd === "run" || cmd === "status" || cmd === "work" || cmd === "review") {
+  if (["report", "run", "status", "work", "review", "events"].includes(cmd)) {
     if (!existsSync(configPath)) {
       console.error(`No profile at ${configPath}. Run \`vicrew setup\` first.`);
       return 1;
@@ -236,7 +237,20 @@ export async function main(argv: string[]): Promise<number> {
         return 78;
       }
     }
+    if (cmd === "events" && !profile.events.enabled) {
+      console.error(
+        `Events are off for profile "${name}". Set "events": { "enabled": true } in ${configPath}.`,
+      );
+      return 0;
+    }
     const c = compose(profile, secrets, dir);
+    if (cmd === "events") {
+      await runEventsTick({ ...composeEvents(profile, c, console.log), settleMs: 0 });
+      console.log(
+        `Checked ${eventRepos(profile).join(", ")}. The first check of a repo only marks the start.`,
+      );
+      return 0;
+    }
     if (cmd === "review") {
       if (!profile.reviewer.enabled) {
         console.error(
@@ -308,6 +322,12 @@ export async function main(argv: string[]): Promise<number> {
                 ),
               ),
             reviewEveryTicks: Math.max(1, Math.round(profile.reviewer.pollSeconds / 60)),
+          }
+        : {}),
+      ...(profile.events.enabled
+        ? {
+            events: () => runEventsTick(composeEvents(profile, c, console.log)),
+            eventsEveryTicks: Math.max(1, Math.round(profile.events.pollSeconds / 60)),
           }
         : {}),
       sendReport: async () => {

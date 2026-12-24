@@ -10,7 +10,14 @@ import { bunRunner, type Runner } from "../util/exec";
 import type { Profile } from "./config";
 import { Store } from "./state";
 
-export type Composed = { notifier: Notifier; tracker: Tracker; vcs: Vcs; store: Store };
+export type Composed = {
+  notifier: Notifier;
+  /** The chat without the shared daily cap, for jobs that keep their own. */
+  channel: Notifier;
+  tracker: Tracker;
+  vcs: Vcs;
+  store: Store;
+};
 
 export function compose(
   profile: Profile,
@@ -22,6 +29,7 @@ export function compose(
   const zalo = new ZaloNotifier({ token: secrets.ZALO_BOT_TOKEN ?? "", chatId: secrets.ZALO_CHAT_ID ?? "" });
   return {
     store,
+    channel: zalo,
     notifier: new GuardedNotifier(zalo, store, { dailyCap: profile.notify.dailyCap }),
     tracker: new GithubTracker(runner, {
       repo: profile.tracker.repo,

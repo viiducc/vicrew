@@ -35,7 +35,7 @@ gh api repos/viiducc/vicrew/contents/install.sh --jq .content | base64 -d | bash
 curl -fsSL https://raw.githubusercontent.com/viiducc/vicrew/main/install.sh | bash
 ```
 
-Then everyday commands: `vicrew status`, `vicrew doctor`, `vicrew access`, `vicrew report --now`, `vicrew scan`, `vicrew office install`.
+Then everyday commands: `vicrew status`, `vicrew doctor`, `vicrew access`, `vicrew report --now`, `vicrew events`, `vicrew scan`, `vicrew office install`.
 
 ### From source (contributors)
 ```bash
@@ -74,6 +74,21 @@ Your GitHub account may reach many repos. vicrew keeps its own limit per repo, i
 - **Forks:** PRs from forks are never treated as the crew's own. The reviewer can comment on them with `only: "all"` but never approves or merges them.
 - **When a write is refused** in the middle of a ticket, you are told and that ticket is handed over.
 - **Limit:** the guard stops vicrew's own mistakes. It is not a sandbox for programs you configure: project scripts the worker runs (`bun run`, `npm run`) are not checked, so keep their credentials narrow. If your own Claude settings allow web access, text from strangers in a ticket's comments can reach the worker.
+
+## Chat about GitHub activity (off by default)
+Turn it on in `vicrew setup` or with `"events": { "enabled": true }`. Every 2 minutes vicrew reads new tickets, comments, inline review comments and reviews, and sends a short message:
+
+```
+💬 shop-web#42 · lan commented
+The total is wrong with a discount; fix it before merging.
+https://github.com/acme/shop-web/pull/42#issuecomment-1
+```
+
+- **Only reading.** It works for repos at any level, `read` included, and never writes to GitHub or starts work. `events.repos` limits it; without it, the tracker and every code repo are watched.
+- **What you hear about:** anything new from the moment you turn it on. Edits are ignored. Left out: comments by vicrew's own account (new tickets from it are told), other bots unless they are in `work.review.authors` or carry `work.review.marker`, logins in `events.ignoreAuthors`, and empty "commented" reviews.
+- **Not too many:** what happens on one ticket or PR within a minute is one message. After `events.dailyCap` messages in a day (default 30, separate from `notify.dailyCap`), or when more than 10 tickets and PRs have news at once, you get one digest at most every hour.
+- **Privacy:** longer comments go to Claude (`events.summaryModel`, default `haiku`, no tools) for the summary, and the summary goes to Zalo. If the summary fails you get the start of the comment, marked as an excerpt. The text of a comment is erased from the local state once it has been sent.
+- Run one pass by hand with `vicrew events`; the first pass only marks the start.
 
 ## QA and verification with evidence (off by default)
 Before an MR is opened, the work loop can **verify the change for real** instead of trusting the model. It is a generic framework: you supply the commands, vicrew runs them, keeps the evidence and enforces the result.
@@ -130,7 +145,7 @@ Typing `all` for repos is allowed but is echoed loudly (`ALL n repos`). A profil
 - Run one pass by hand with `vicrew review`.
 
 ## Message templates
-`vicrew templates` prints every message the crew can send (daily report, MR opened, review passed or blocked, build failed, ticket started/done/blocked, security findings, idle work, weekly summary, alert) in Vietnamese or English (`--lang en`). All fit Zalo's 2000-character limit.
+`vicrew templates` prints every message the crew can send (daily report, MR opened, review passed or blocked, build failed, ticket started/done/blocked, security findings, idle work, weekly summary, alert, GitHub activity) in Vietnamese or English (`--lang en`). All fit Zalo's 2000-character limit.
 
 ## Security scanning
 `vicrew setup` has a guided step (step 5) where you pick **where** to scan and **which tools**. Nothing is on by default.

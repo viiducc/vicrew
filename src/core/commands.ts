@@ -4,7 +4,7 @@ import type { Notifier } from "../adapters/notify/types";
 import type { Runner } from "../util/exec";
 import { checkAccess, renderAccess, resolveAccess } from "./access";
 import { DERIVED_NOTE } from "./access-command";
-import { loadProfile, loadSecrets, type Profile } from "./config";
+import { eventRepos, loadProfile, loadSecrets, type Profile } from "./config";
 import { type GenerateDeps, generateReport } from "./generate";
 import { checkCommand, redactUrls, tokenize } from "./guard";
 import { Store } from "./state";
@@ -69,6 +69,7 @@ export async function runDoctor(d: DoctorDeps): Promise<{ ok: boolean; lines: st
     const table = resolveAccess(profile);
     lines.push(renderAccess(table));
     if (!profile.access) lines.push(DERIVED_NOTE);
+    if (profile.events.enabled) lines.push(`events: ${eventRepos(profile).join(", ")}`);
     const w = profile.work;
     const ownVerdicts =
       profile.reviewer.enabled && (w.review.marker ?? profile.reviewer.marker) === profile.reviewer.marker;
