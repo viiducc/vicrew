@@ -2,7 +2,9 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Notifier } from "../adapters/notify/types";
 import type { Runner } from "../util/exec";
-import { loadProfile, loadSecrets } from "./config";
+import { renderAccess, resolveAccess } from "./access";
+import { DERIVED_NOTE } from "./access-command";
+import { loadProfile, loadSecrets, type Profile } from "./config";
 import { type GenerateDeps, generateReport } from "./generate";
 import { Store } from "./state";
 
@@ -36,10 +38,11 @@ export async function runDoctor(d: DoctorDeps): Promise<{ ok: boolean; lines: st
     lines.push(`✗ ${m}`);
   };
 
+  let profile: Profile | undefined;
   if (!existsSync(d.configPath)) fail(`config not found at ${d.configPath} — run \`vicrew setup\``);
   else {
     try {
-      loadProfile(d.configPath);
+      profile = loadProfile(d.configPath);
       pass("config valid");
     } catch (e) {
       fail(`config invalid — ${e instanceof Error ? e.message.split("\n").join(" | ") : String(e)}`);
@@ -59,6 +62,23 @@ export async function runDoctor(d: DoctorDeps): Promise<{ ok: boolean; lines: st
   const gh = await d.runner(["gh", "auth", "status"]);
   if (gh.code === 0) pass("gh authenticated");
   else fail("gh not authenticated — run `gh auth login`");
+
+  if (profile) {
+    const table = resolveAccess(profile);
+    lines.push(renderAccess(table));
+    if (!profile.access) lines.push(DERIVED_NOTE);
+    const w = profile.work;
+    if (w.enabled && w.review.marker && w.review.authors.length === 0 && !profile.reviewer.enabled)
+      lines.push(
+        "! The work loop ignores review comments from anyone but vicrew's own account; list other reviewers in work.review.authors.",
+      );
+    if (gh.code === 0)
+      for (const repo of Object.keys(table)) {
+        const r = await d.runner(["gh", "repo", "view", repo, "--json", "nameWithOwner"]);
+        if (r.code === 0) pass(`repo ${repo} reachable`);
+        else fail(`repo ${repo} not reachable with gh — check the name and your access`);
+      }
+  }
 
   try {
     await d.fetch("https://bot-api.zaloplatforms.com/", { signal: AbortSignal.timeout(8000) });

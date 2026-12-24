@@ -218,3 +218,21 @@ test("scan with security off tells the user how to enable it", async () => {
   expect(r.code).toBe(0);
   expect(r.err).toContain("vicrew setup");
 });
+
+test("access set changes the profile's file", async () => {
+  const home = mkdtempSync(join(tmpdir(), "vicrew-cli-"));
+  const { mkdirSync, readFileSync } = await import("node:fs");
+  mkdirSync(join(home, "p"), { recursive: true });
+  const f = join(home, "p", "vicrew.config.json");
+  writeFileSync(
+    f,
+    JSON.stringify({
+      name: "p",
+      tracker: { type: "github", repo: "o/tickets" },
+      vcs: { type: "github", repos: ["o/app", "o/api"], integrationBranch: "develop" },
+    }),
+  );
+  const r = await runCli(["access", "set", "o/api", "comment", "--profile", "p"], home);
+  expect(r.code).toBe(0);
+  expect(JSON.parse(readFileSync(f, "utf8")).access["o/api"]).toBe("comment");
+});

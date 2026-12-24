@@ -316,3 +316,20 @@ export function resolveAccess(
   }
   return out;
 }
+
+const LEVEL_LABELS: [AccessLevel, string][] = [
+  ["write", "Can write code and open PRs"],
+  ["comment", "Can comment only"],
+  ["read", "Read only, never touched"],
+];
+
+/** One line per level, widest label first, repos joined with commas. */
+export function renderAccess(table: AccessTable): string {
+  const width = Math.max(...LEVEL_LABELS.map(([, l]) => l.length));
+  return LEVEL_LABELS.map(([level, label]) => {
+    const repos = Object.entries(table)
+      .filter(([, v]) => v === level)
+      .map(([k]) => k);
+    return `${label.padEnd(width)} : ${repos.length ? repos.join(", ") : "(none)"}`;
+  }).join("\n");
+}

@@ -10,6 +10,7 @@ import { formatScan, runScan } from "./adapters/scan/run";
 import { formatSuggestions, suggestCi } from "./adapters/scan/suggest";
 import { chooseVisual } from "./adapters/visual/choose";
 import { installOffice } from "./adapters/visual/office";
+import { runAccess } from "./core/access-command";
 import { runDoctor, runReport } from "./core/commands";
 import { compose } from "./core/compose";
 import { composeReview, composeWork } from "./core/compose-work";
@@ -26,7 +27,7 @@ import { getMe, waitForChatId } from "./init/zalo-setup";
 import { bunRunner } from "./util/exec";
 
 const USAGE =
-  "usage: vicrew <setup|doctor|run|report|work|review|status|scan|templates|office install> [--profile <name>] [--dry-run]";
+  "usage: vicrew <setup|doctor|access|run|report|work|review|status|scan|templates|office install> [--profile <name>] [--dry-run]";
 
 function officeInstall() {
   const home = homedir();
@@ -194,6 +195,15 @@ export async function main(argv: string[]): Promise<number> {
     const summary = await runScan({ runner: bunRunner, dir: target, tools: sec.tools, failOn: sec.failOn });
     console.log(formatScan(summary));
     return summary.ok ? 0 : 1;
+  }
+
+  if (cmd === "access") {
+    const words: string[] = [];
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === "--profile") i++;
+      else if (!(rest[i] as string).startsWith("--")) words.push(rest[i] as string);
+    }
+    return runAccess(words, { configPath, print: console.log });
   }
 
   if (cmd === "doctor") {
