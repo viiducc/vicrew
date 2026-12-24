@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { splitMessage, ZaloNotifier } from "../../src/adapters/notify/zalo";
+import { bold, styled } from "../../src/core/style";
 
 test("splitMessage keeps parts <=2000, splits on newline, preserves order and content", () => {
   const lines = Array.from({ length: 120 }, (_, i) => `line ${i} ${"x".repeat(40)}`);
@@ -82,4 +83,21 @@ test("HTTP 200 with ok:false in the JSON body is a failure", async () => {
   const r = await new ZaloNotifier({ token: "TKN-12345", chatId: "1", fetch: f }).send("hi");
   expect(r.ok).toBe(false);
   expect(r.error).toContain("chat not found");
+});
+
+test("styles are sent as text_styles with offsets into the plain text of each part", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const fake = (async (_u: string, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+  const n = new ZaloNotifier({ token: "t", chatId: "1", fetch: fake });
+  await n.send(`🔴 ${styled("bad", "Lỗi")}\n${"a".repeat(1990)}\n${bold("Hết")} rồi`);
+  expect(bodies[0]?.text).toStartWith("🔴 Lỗi\n");
+  expect(bodies[0]?.text_styles).toEqual([{ start: 3, len: 3, st: ["b", "c_db342e"] }]);
+  expect(bodies.at(-1)).toEqual({
+    chat_id: "1",
+    text: "Hết rồi",
+    text_styles: [{ start: 0, len: 3, st: ["b"] }],
+  });
 });

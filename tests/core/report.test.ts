@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Item } from "../../src/adapters/tracker/types";
 import { buildReport, pickNextItems, renderReport } from "../../src/core/report";
+import { plain } from "../../src/core/style";
 
 const item = (id: string, labels: string[], updatedAt: string): Item => ({
   id,
@@ -90,6 +91,23 @@ test("daily report: summary line, owner stripped, grouped by repo, capped with a
   expect(text).toContain("#1 title 1");
   expect(text).toContain("and 4 more");
   expect(text.split("\n")[1]).toMatch(/13 PRs merged/);
+});
+
+test("daily report: a blank line between the lists of one section", () => {
+  const text = renderReport(
+    buildReport({
+      ...base,
+      yesterday: {
+        events: [],
+        merged: [{ repo: "o/r", number: 1, title: "a", url: "u", state: "merged", isDraft: false }],
+        closed: [item("o/t#2", [], "z")],
+      },
+    }),
+    "en",
+  );
+  expect(plain(text)).toContain(
+    "✅ Yesterday\nMerged PRs (1)\n r (1)\n   • #1 a\n\nClosed issues (1)\n • #2 t-o/t#2\n",
+  );
 });
 
 test("daily report: long titles are truncated and vi date reads dd/mm/yyyy", () => {

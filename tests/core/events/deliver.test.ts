@@ -6,6 +6,7 @@ import { deliverEvents } from "../../../src/core/events/deliver";
 import { Inbox } from "../../../src/core/events/inbox";
 import type { InboxEvent } from "../../../src/core/events/types";
 import { Store } from "../../../src/core/state";
+import { plain } from "../../../src/core/style";
 
 const T0 = Date.UTC(2026, 11, 13, 3, 0, 0); // 10:00 in Vietnam
 const SEC = 1000;
@@ -53,14 +54,14 @@ function rig(o: { dailyCap?: number; path?: string } = {}) {
         channel: {
           send: async (t) => {
             if (st.down || (st.refuse && t.includes(st.refuse))) return { ok: false, error: "down" };
-            sent.push(t);
+            sent.push(plain(t));
             return { ok: true };
           },
         },
         summarizer: {
           summarize: async (texts) => {
             summarized.push(texts.map((t) => t.body));
-            return { text: "sum", excerpt: false };
+            return { text: "sum", todo: [], excerpt: false };
           },
         },
         lang: "en",
@@ -81,7 +82,7 @@ test("an event waits 60 seconds, then is sent once, also after a restart", async
   r.reopen();
   r.st.now += 30 * SEC;
   await r.run();
-  expect(r.sent).toEqual(["💬 web#1 · lan commented\nsum\nhttps://x/1"]);
+  expect(r.sent).toEqual(["💬 title 1\nlan commented · web #1\n\nsum\n\nhttps://x/1"]);
   r.reopen();
   await r.run();
   expect(r.sent).toHaveLength(1);
@@ -96,10 +97,10 @@ test("events of one ticket or PR share a message; others get their own", async (
   r.add(1, r.st.now, { repo: "o/api" });
   r.st.now += 60 * SEC;
   await r.run();
-  expect(r.sent.map((s) => s.split("\n")[0])).toEqual([
-    "💬 web#1 · lan: 3 updates",
-    "💬 web#2 · lan commented",
-    "💬 api#1 · lan commented",
+  expect(r.sent.map((s) => s.split("\n")[1])).toEqual([
+    "lan · 3 comments · web #1",
+    "lan commented · web #2",
+    "lan commented · api #1",
   ]);
   expect(r.summarized[0]).toHaveLength(3);
 });
@@ -122,7 +123,7 @@ test("an approval without words is not summarized", async () => {
   r.st.now += 60 * SEC;
   await r.run();
   expect(r.summarized).toEqual([]);
-  expect(r.sent).toEqual(["✅ web#1 · lan approved\nhttps://x/1"]);
+  expect(r.sent).toEqual(["✅ title 1\nlan approved · web #1\n\nhttps://x/1"]);
 });
 
 test("a failed send stops the round and is tried again; the log has no comment text", async () => {
@@ -154,11 +155,11 @@ test("past the daily cap events wait for a digest, at most one an hour; a new da
   r.st.now += 30 * 60 * SEC;
   await r.run();
   expect(r.sent).toHaveLength(4);
-  expect(r.sent[3]).toBe("🗂️ 1 update in 1 place\n• web#4 (1) title 4");
+  expect(r.sent[3]).toBe("🗂️ 1 new update\n\n#4 title 4\nweb · lan · 1 comment\nhttps://x/4");
   r.st.now = T0 + 14 * HOUR + 60 * SEC; // 00:01 in Vietnam: digests did not use up the new day
   r.add(5, r.st.now - 60 * SEC);
   await r.run();
-  expect(r.sent[4]).toStartWith("💬 web#5");
+  expect(r.sent[4]).toStartWith("💬 title 5");
 });
 
 test("more than 10 threads at once, as after a night asleep, give one digest and no cards", async () => {
@@ -168,12 +169,12 @@ test("more than 10 threads at once, as after a night asleep, give one digest and
   await r.run();
   await r.run();
   expect(r.sent).toHaveLength(1);
-  expect(r.sent[0]).toStartWith("🗂️ 40 updates in 40 places");
+  expect(r.sent[0]).toStartWith("🗂️ 40 new updates");
   expect(r.summarized).toEqual([]);
   r.add(50);
   r.st.now += 60 * SEC;
   await r.run();
-  expect(r.sent[1]).toStartWith("💬 web#50"); // the digest did not count toward the cap
+  expect(r.sent[1]).toStartWith("💬 title 50"); // the digest did not count toward the cap
 });
 
 test("a digest that cannot be sent is tried again on the next round", async () => {
@@ -202,24 +203,20 @@ test("while the chat is down each summary is asked for once, not on every poll",
   r.st.now += HOUR;
   await r.run();
   expect(r.sent).toHaveLength(1); // a day late: one digest, not two old cards
-  expect(r.sent[0]).toStartWith("🗂️ 2 updates");
+  expect(r.sent[0]).toStartWith("🗂️ 2 new updates");
 });
 
 test("a card the chat always refuses does not hold back the others, and ends in a digest", async () => {
   const r = rig();
   for (const n of [1, 2, 3]) r.add(n);
-  r.st.refuse = "https://x/1";
+  r.st.refuse = "lan commented · web #1";
   for (let i = 0; i < 60; i++) {
     r.st.now += 120 * SEC;
     await r.run();
-    if (i === 1)
-      expect(r.sent.map((s) => s.split("\n")[0])).toEqual([
-        "💬 web#2 · lan commented",
-        "💬 web#3 · lan commented",
-      ]);
+    if (i === 1) expect(r.sent.map((s) => s.split("\n")[0])).toEqual(["💬 title 2", "💬 title 3"]);
   }
   expect(r.sent).toHaveLength(3);
-  expect(r.sent[2]).toStartWith("🗂️ 1 update");
+  expect(r.sent[2]).toStartWith("🗂️ 1 new update");
 });
 
 test("a new comment on a card that failed is summarized with the rest", async () => {
@@ -233,5 +230,5 @@ test("a new comment on a card that failed is summarized with the rest", async ()
   r.st.now += 120 * SEC;
   await r.run();
   expect(r.summarized.at(-1)).toHaveLength(2);
-  expect(r.sent[0]).toStartWith("💬 web#1 · lan: 2 updates");
+  expect(r.sent[0]).toContain("lan · 2 comments · web #1");
 });

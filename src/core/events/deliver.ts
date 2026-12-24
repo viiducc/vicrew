@@ -1,5 +1,5 @@
 import type { Notifier } from "../../adapters/notify/types";
-import type { Summarizer } from "../../adapters/summary/claude";
+import type { Summarizer, Summary } from "../../adapters/summary/claude";
 import { repoKey } from "../access";
 import { groupBy, type Lang } from "../format";
 import { localDate } from "../schedule";
@@ -16,7 +16,7 @@ const MAX_RETRY_MS = 3600_000;
 const MAX_CARD_FAILS = 5; // about half an hour; after that the news waits for a digest
 
 /** What is remembered about a card that could not be sent, so its summary is not asked for again. */
-type Card = { keys: string; text: string; excerpt: boolean; fails: number; nextAt: number };
+type Card = { keys: string; summary: Summary; fails: number; nextAt: number };
 export const cardKey = (repo: string, number: number | "") => `events:card:${repoKey(repo)}#${number}`;
 
 /**
@@ -78,15 +78,15 @@ export async function deliverEvents(d: {
       if (card && t < card.nextAt) continue;
       const keys = events.map((e) => e.key).join(" ");
       const texts = events.filter((e) => e.body.trim()).map((e) => ({ author: e.author, body: e.body }));
-      const s =
+      const s: Summary =
         card?.keys === keys
-          ? card
+          ? card.summary
           : texts.length
             ? await d.summarizer.summarize(texts, d.lang)
-            : { text: "", excerpt: false };
-      if (!(await send(renderEvent({ events, summary: s.text, excerpt: s.excerpt }, d.lang), events))) {
+            : { text: "", todo: [], excerpt: false };
+      if (!(await send(renderEvent({ events, summary: s }, d.lang), events))) {
         const nextAt = t + Math.min(RETRY_MS * 2 ** fails, MAX_RETRY_MS);
-        const failed: Card = { keys, text: s.text, excerpt: s.excerpt, fails: fails + 1, nextAt };
+        const failed: Card = { keys, summary: s, fails: fails + 1, nextAt };
         d.store.setKv(kv, JSON.stringify(failed));
         return; // the chat may be down: do not try the rest now
       }

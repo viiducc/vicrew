@@ -1,6 +1,13 @@
+import { parseStyled, type Style } from "../../core/style";
 import type { Notifier } from "./types";
 
 const MAX = 2000;
+const STYLES: Record<Style, string[]> = {
+  bold: ["b"],
+  good: ["b", "c_15a85f"],
+  bad: ["b", "c_db342e"],
+  warn: ["b", "c_f27806"],
+};
 
 export function splitMessage(text: string, max = MAX): string[] {
   const parts: string[] = [];
@@ -51,18 +58,25 @@ export class ZaloNotifier implements Notifier {
   async send(text: string): Promise<{ ok: boolean; error?: string }> {
     try {
       for (const part of splitMessage(text)) {
-        if (part.trim() === "") continue;
+        const { text: body, runs } = parseStyled(part);
+        if (body.trim() === "") continue;
         const res = await this.f(`https://bot-api.zaloplatforms.com/bot${this.token}/sendMessage`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ chat_id: this.chatId, text: part }),
+          body: JSON.stringify({
+            chat_id: this.chatId,
+            text: body,
+            ...(runs.length
+              ? { text_styles: runs.map((r) => ({ start: r.start, len: r.len, st: STYLES[r.style] })) }
+              : {}),
+          }),
           signal: AbortSignal.timeout(20_000),
         });
-        const body = await res.text().catch(() => "");
+        const reply = await res.text().catch(() => "");
         if (!res.ok)
-          return { ok: false, error: this.redact(`zalo HTTP ${res.status}: ${body.slice(0, 200)}`) };
+          return { ok: false, error: this.redact(`zalo HTTP ${res.status}: ${reply.slice(0, 200)}`) };
         try {
-          const j = JSON.parse(body) as { ok?: boolean; description?: string; error_code?: number };
+          const j = JSON.parse(reply) as { ok?: boolean; description?: string; error_code?: number };
           if (j.ok === false)
             return {
               ok: false,

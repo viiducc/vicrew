@@ -2,6 +2,7 @@ import type { Item } from "../adapters/tracker/types";
 import type { Pr } from "../adapters/vcs/types";
 import { bullet, capList, formatDate, groupBy, type Lang, shortId, shortRepo, truncate } from "./format";
 import type { Event } from "./state";
+import { bold } from "./style";
 
 export type ReportInput = {
   date: string;
@@ -81,6 +82,10 @@ const T = {
 const prLine = (p: Pr) => `#${p.number} ${truncate(p.title, TITLE_MAX)}${p.isDraft ? " (draft)" : ""}`;
 const prioLabel = (labels: string[]) => labels.find((l) => /^P[1-3]$/.test(l));
 
+/** The lists of one section, a blank line apart. */
+const spaced = (...lists: string[][]): string[] =>
+  lists.filter((l) => l.length > 0).flatMap((l, i) => (i > 0 ? ["", ...l] : l));
+
 export function renderReport(r: Report, lang: Lang): string {
   const t = T[lang];
   const out: string[] = [];
@@ -88,7 +93,7 @@ export function renderReport(r: Report, lang: Lang): string {
   const prSection = (label: string, src: string, rows: Pr[] | null): string[] => {
     if (rows === null) return [`${label}: ${t.unavailable(src)}`];
     if (rows.length === 0) return [];
-    const lines = [`${label} (${rows.length})`];
+    const lines = [bold(`${label} (${rows.length})`)];
     let budget = MAX_ROWS;
     for (const [repo, ps] of groupBy(rows, (p) => shortRepo(p.repo))) {
       const { shown } = capList(ps, Math.max(budget, 0));
@@ -104,7 +109,7 @@ export function renderReport(r: Report, lang: Lang): string {
     if (rows.length === 0) return [];
     const { shown, more } = capList(rows, MAX_ROWS);
     return [
-      `${label} (${rows.length})`,
+      bold(`${label} (${rows.length})`),
       ...shown.map((x) => bullet(fmt(x))),
       ...(more ? [` ${t.more(more)}`] : []),
     ];
@@ -113,24 +118,24 @@ export function renderReport(r: Report, lang: Lang): string {
   const mergedN = r.yesterday.merged?.length ?? 0;
   const closedN = r.yesterday.closed?.length ?? 0;
   const openN = r.today.openPrs?.length ?? 0;
-  out.push(`📋 ${t.title} ${formatDate(r.date, lang)}`, t.summary(mergedN, closedN, openN), "");
+  out.push(`📋 ${bold(`${t.title} ${formatDate(r.date, lang)}`)}`, t.summary(mergedN, closedN, openN), "");
 
-  out.push(`✅ ${t.yesterday}`);
-  const y = [
-    ...prSection(t.labels.merged, t.src.merged, r.yesterday.merged),
-    ...listSection(
+  out.push(`✅ ${bold(t.yesterday)}`);
+  const y = spaced(
+    prSection(t.labels.merged, t.src.merged, r.yesterday.merged),
+    listSection(
       t.labels.closed,
       t.src.closed,
       r.yesterday.closed,
       (i) => `${shortId(i.id)} ${truncate(i.title, TITLE_MAX)}`,
     ),
-    ...listSection(
+    listSection(
       t.labels.activity,
       "events",
       r.yesterday.events.length ? r.yesterday.events : [],
       (e) => `${e.kind}${e.detail ? `: ${truncate(e.detail, TITLE_MAX)}` : ""}`,
     ),
-  ];
+  );
   out.push(...y);
   if (
     mergedN === 0 &&
@@ -141,13 +146,15 @@ export function renderReport(r: Report, lang: Lang): string {
   )
     out.push(` ${t.noActivity}`);
 
-  out.push("", `🚧 ${t.today}`);
+  out.push("", `🚧 ${bold(t.today)}`);
   out.push(
-    ...prSection(t.labels.openPrs, t.src.openPrs, r.today.openPrs),
-    ...listSection(t.labels.next, t.src.next, r.today.nextItems, (i) => {
-      const p = prioLabel(i.labels);
-      return `${shortId(i.id)} ${truncate(i.title, TITLE_MAX)}${p ? ` [${p}]` : ""}`;
-    }),
+    ...spaced(
+      prSection(t.labels.openPrs, t.src.openPrs, r.today.openPrs),
+      listSection(t.labels.next, t.src.next, r.today.nextItems, (i) => {
+        const p = prioLabel(i.labels);
+        return `${shortId(i.id)} ${truncate(i.title, TITLE_MAX)}${p ? ` [${p}]` : ""}`;
+      }),
+    ),
   );
   if (
     openN === 0 &&
@@ -157,7 +164,7 @@ export function renderReport(r: Report, lang: Lang): string {
   )
     out.push(` ${t.none}`);
 
-  out.push("", `⚠️ ${t.blockers}`);
+  out.push("", `⚠️ ${bold(t.blockers)}`);
   out.push(...(r.blockers.length ? r.blockers.map((b) => bullet(b)) : [` ${t.none}`]));
   return out.join("\n");
 }

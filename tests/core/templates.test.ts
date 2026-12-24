@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
+import type { Summary } from "../../src/adapters/summary/claude";
 import type { InboxEvent } from "../../src/core/events/types";
 import { capList, shortRepo, truncate } from "../../src/core/format";
+import { parseStyled, plain } from "../../src/core/style";
 import {
   renderBuildStatus,
   renderEvent,
@@ -97,76 +99,95 @@ const review = (reviewState: InboxEvent["reviewState"], over: Partial<InboxEvent
 const ticket = (over: Partial<InboxEvent> = {}) =>
   event({ kind: "ticket_opened", repo: "acme/shop-tickets", number: 51, title: "Total is wrong", ...over });
 
-test("event card: exact text of a comment", () => {
-  const summary = "Tổng tiền sai khi có giảm giá, cần sửa trước khi merge.";
-  expect(renderEvent({ events: [event()], summary, excerpt: false }, "vi")).toBe(
-    "💬 shop-web#42 · Lan bình luận\nTổng tiền sai khi có giảm giá, cần sửa trước khi merge.\nhttps://github.com/acme/shop-web/pull/42#issuecomment-1",
+const sum = (text: string, todo: string[] = [], excerpt = false): Summary => ({ text, todo, excerpt });
+const card = (events: InboxEvent[], s: Summary, lang: "vi" | "en" = "vi") =>
+  plain(renderEvent({ events, summary: s }, lang));
+
+test("event card: exact text of a comment, with its title in bold and what to do as a list", () => {
+  const e = event({ title: "[Dealer][Bug] Tổng tiền sai khi có giảm giá" });
+  const s = sum("Trang thanh toán trừ giảm giá hai lần.", ["Sửa trước khi merge", "Thêm test"]);
+  expect(card([e], s)).toBe(
+    [
+      "💬 Tổng tiền sai khi có giảm giá",
+      "Lan bình luận · shop-web #42",
+      "",
+      "Trang thanh toán trừ giảm giá hai lần.",
+      "",
+      "👉 Cần làm:",
+      "• Sửa trước khi merge",
+      "• Thêm test",
+      "",
+      "https://github.com/acme/shop-web/pull/42",
+    ].join("\n"),
   );
-  expect(renderEvent({ events: [event()], summary: "Start of it", excerpt: true }, "vi")).toContain(
-    "\nTrích: Start of it\n",
-  );
-  expect(renderEvent({ events: [event()], summary: "Start of it", excerpt: true }, "en")).toContain(
-    "\nExcerpt: Start of it\n",
-  );
+  const { text, runs } = parseStyled(renderEvent({ events: [e], summary: s }, "vi"));
+  expect(runs.map((r) => [r.style, text.slice(r.start, r.start + r.len)])).toEqual([
+    ["bold", "Tổng tiền sai khi có giảm giá"],
+    ["bold", "Cần làm:"],
+  ]);
+  expect(card([e], sum("Bắt đầu", [], true))).toContain("\n\nTrích: Bắt đầu\n\n");
+  expect(card([e], sum("Start", [], true), "en")).toContain("\n\nExcerpt: Start\n\n");
 });
 
-test("event card: the first line says what happened, in both languages", () => {
+test("event card: icon and second line say what happened, in both languages", () => {
   const three = [event(), event(), event({ author: "Minh" })];
-  const rows: [InboxEvent[], string, string][] = [
-    [[event()], "💬 shop-web#42 · Lan bình luận", "💬 shop-web#42 · Lan commented"],
-    [[ticket()], "🆕 shop-tickets#51 · Lan mở ticket", "🆕 shop-tickets#51 · Lan opened a ticket"],
-    [[review("approved")], "✅ shop-web#42 · Lan đã duyệt", "✅ shop-web#42 · Lan approved"],
-    [
-      [review("changes_requested")],
-      "⛔ shop-web#42 · Lan yêu cầu sửa",
-      "⛔ shop-web#42 · Lan requested changes",
-    ],
-    [[review("commented")], "💬 shop-web#42 · Lan bình luận", "💬 shop-web#42 · Lan commented"],
-    [three, "💬 shop-web#42 · Lan, Minh: 3 cập nhật", "💬 shop-web#42 · Lan, Minh: 3 updates"],
+  const rows: [InboxEvent[], string, string, string][] = [
+    [[event()], "💬", "Lan bình luận", "Lan commented"],
+    [[event({ kind: "ticket_opened" })], "🆕", "Lan mở ticket", "Lan opened a ticket"],
+    [[review("approved")], "✅", "Lan đã duyệt", "Lan approved"],
+    [[review("changes_requested")], "⛔", "Lan yêu cầu sửa", "Lan requested changes"],
+    [[review("commented")], "💬", "Lan bình luận", "Lan commented"],
+    [three, "💬", "Lan, Minh · 3 bình luận", "Lan, Minh · 3 comments"],
     [
       [review("changes_requested"), review("approved", { author: "Minh" }), event()],
-      "⛔ shop-web#42 · Lan, Minh: 3 cập nhật",
-      "⛔ shop-web#42 · Lan, Minh: 3 updates",
+      "⛔",
+      "Lan, Minh · 3 cập nhật · yêu cầu sửa",
+      "Lan, Minh · 3 updates · requested changes",
     ],
   ];
-  for (const [events, vi, en] of rows) {
-    const g = { events, summary: "s", excerpt: false };
-    expect(renderEvent(g, "vi").split("\n")[0]).toBe(vi);
-    expect(renderEvent(g, "en").split("\n")[0]).toBe(en);
+  for (const [events, icon, vi, en] of rows) {
+    const [head, second] = card(events, sum("s")).split("\n");
+    expect(head).toBe(`${icon} Discount on checkout`);
+    expect(second).toBe(`${vi} · shop-web #42`);
+    expect(card(events, sum("s"), "en").split("\n")[1]).toBe(`${en} · shop-web #42`);
   }
+  const { runs } = parseStyled(renderEvent({ events: [review("approved")], summary: sum("") }, "vi"));
+  expect(runs[1]?.style).toBe("good");
 });
 
-test("event card: a ticket shows its title, an empty approval has no summary line, the link is the newest", () => {
-  const url = "https://github.com/acme/shop-tickets/issues/51";
-  const t = ticket({ title: "Total [wrong](https://evil.example)\nx", url });
-  expect(
-    renderEvent({ events: [t], summary: "", excerpt: false }, "en")
-      .split("\n")
-      .slice(1),
-  ).toEqual(["Total wrong x", url]);
-  expect(
-    renderEvent({ events: [t], summary: "Why", excerpt: false }, "en")
-      .split("\n")
-      .slice(1),
-  ).toEqual(["Total wrong x", "Why", url]);
-  expect(
-    renderEvent({ events: [review("approved")], summary: "", excerpt: false }, "en").split("\n"),
-  ).toHaveLength(2);
-  const newer = event({ createdAt: "2026-01-02T00:00:00Z", url: "https://x/newer" });
-  expect(renderEvent({ events: [newer, event()], summary: "s", excerpt: false }, "en")).toEndWith(
-    "\nhttps://x/newer",
-  );
+test("event card: no links from the title, no empty blocks, and a fallback when the title is unknown", () => {
+  const t = ticket({ title: "[BE] Total [wrong](https://evil.example)\nx" });
+  expect(card([t], sum(""), "en").split("\n")).toEqual([
+    "🆕 Total wrong x",
+    "Lan opened a ticket · shop-tickets #51",
+    "",
+    "https://github.com/acme/shop-web/pull/42",
+  ]);
+  expect(card([event({ title: "" })], sum("s"), "en")).toStartWith("💬 shop-web #42\nLan commented\n\ns");
+  expect(card([event({ title: "[Bug]" })], sum("s"), "en")).toStartWith("💬 [Bug]\n");
 });
 
-test("event digest: counts, at most 10 lines, and the rest as a number", () => {
+test("event digest: title, who and link for each, at most 8, and the rest as a number", () => {
   const groups = Array.from({ length: 12 }, (_, i) => [event({ number: i + 1 })]);
-  groups[0] = [event({ number: 1 }), event({ number: 1 }), event({ number: 1 })];
-  const vi = renderEventDigest(groups, "vi").split("\n");
-  expect(vi[0]).toBe("🗂️ 14 cập nhật ở 12 nơi");
-  expect(vi[1]).toBe("• shop-web#1 (3) Discount on checkout");
-  expect(vi).toHaveLength(12);
-  expect(vi.at(-1)).toBe("…và 2 mục nữa");
-  expect(renderEventDigest(groups, "en").split("\n")[0]).toBe("🗂️ 14 updates in 12 places");
+  groups[0] = [event({ number: 1 }), event({ number: 1 }), review("approved", { number: 1, author: "Minh" })];
+  const vi = plain(renderEventDigest(groups, "vi")).split("\n\n");
+  expect(vi[0]).toBe("🗂️ 14 cập nhật mới");
+  expect(vi[1]).toBe(
+    "#1 Discount on checkout\nshop-web · Lan, Minh · 3 cập nhật\nhttps://github.com/acme/shop-web/pull/42",
+  );
+  expect(vi[2]).toContain("\nshop-web · Lan · 1 bình luận\n");
+  expect(vi).toHaveLength(10);
+  expect(vi.at(-1)).toBe("…và 4 mục nữa");
+  expect(plain(renderEventDigest(groups, "en"))).toStartWith("🗂️ 14 new updates\n\n");
   const long = groups.map((g) => g.map((e) => ({ ...e, title: "x".repeat(500) })));
   expect(renderEventDigest(long, "vi").length).toBeLessThan(2000);
+});
+
+test("no message leaves a style open or lets one span lines", () => {
+  for (const lang of ["vi", "en"] as const)
+    for (const n of TEMPLATE_NAMES)
+      for (const line of SAMPLES[n](lang).split("\n")) {
+        const marks = [...line].filter((c) => c < "\u0006").length;
+        expect([n, marks % 2]).toEqual([n, 0]);
+      }
 });

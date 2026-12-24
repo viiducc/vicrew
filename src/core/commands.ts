@@ -8,6 +8,7 @@ import { eventRepos, loadProfile, loadSecrets, type Profile } from "./config";
 import { type GenerateDeps, generateReport } from "./generate";
 import { checkCommand, redactUrls, tokenize } from "./guard";
 import { Store } from "./state";
+import { plain } from "./style";
 import { workGuardOpts } from "./work";
 
 export async function runReport(
@@ -15,7 +16,7 @@ export async function runReport(
   o: { dryRun: boolean; print: (s: string) => void; now?: number },
 ): Promise<{ sent: boolean; error?: string }> {
   const text = await generateReport(deps, o.now ?? Date.now());
-  o.print(text);
+  o.print(plain(text));
   if (o.dryRun) return { sent: false };
   const r = await deps.notifier.send(text);
   return r.ok ? { sent: true } : { sent: false, ...(r.error ? { error: r.error } : {}) };

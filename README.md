@@ -79,9 +79,15 @@ Your GitHub account may reach many repos. vicrew keeps its own limit per repo, i
 Turn it on in `vicrew setup` or with `"events": { "enabled": true }`. Every 2 minutes vicrew reads new tickets, comments, inline review comments and reviews, and sends a short message:
 
 ```
-💬 shop-web#42 · lan commented
-The total is wrong with a discount; fix it before merging.
-https://github.com/acme/shop-web/pull/42#issuecomment-1
+💬 Discount on checkout
+lan commented · shop-web #42
+
+The total is wrong with a discount code.
+
+👉 To do:
+• Fix it before merging
+
+https://github.com/acme/shop-web/pull/42
 ```
 
 - **Only reading.** It works for repos at any level, `read` included, and never writes to GitHub or starts work. `events.repos` limits it; without it, the tracker and every code repo are watched.

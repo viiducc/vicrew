@@ -4,11 +4,17 @@ import { cleanLine } from "../../src/core/format";
 import type { Runner } from "../../src/util/exec";
 
 const LONG = `The discount is applied twice when the cart has a coupon. ${"More detail follows here. ".repeat(12)}`;
+const says = (o: object) => JSON.stringify({ result: `\`\`\`json\n${JSON.stringify(o)}\n\`\`\`` });
 function rig(reply: Partial<{ code: number; stdout: string }> = {}) {
   const calls: { cmd: string[]; opts: Parameters<Runner>[1] }[] = [];
   const run: Runner = async (cmd, opts) => {
     calls.push({ cmd, opts });
-    return { code: 0, stdout: JSON.stringify({ result: "Fix the discount." }), stderr: "", ...reply };
+    return {
+      code: 0,
+      stdout: says({ what: "The discount is wrong.", todo: ["Fix it"] }),
+      stderr: "",
+      ...reply,
+    };
   };
   return { s: new ClaudeSummarizer(run, { model: "haiku" }), calls };
 }
@@ -18,6 +24,7 @@ test("a short single line is used as it is, without a model call", async () => {
   const r = rig();
   expect(await r.s.summarize(one("  Please rebase, thanks "), "en")).toEqual({
     text: "Please rebase, thanks",
+    todo: [],
     excerpt: false,
   });
   expect(r.calls).toEqual([]);
@@ -26,7 +33,11 @@ test("a short single line is used as it is, without a model call", async () => {
 test("longer or several texts go to claude once, without tools or MCP servers", async () => {
   for (const texts of [one(LONG), one("a\nb"), [...one("first"), ...one("second", "minh")]]) {
     const r = rig();
-    expect(await r.s.summarize(texts, "vi")).toEqual({ text: "Fix the discount.", excerpt: false });
+    expect(await r.s.summarize(texts, "vi")).toEqual({
+      text: "The discount is wrong.",
+      todo: ["Fix it"],
+      excerpt: false,
+    });
     expect(r.calls).toHaveLength(1);
     const { cmd, opts } = r.calls[0] as (typeof r.calls)[0];
     expect(cmd.slice(0, 2)).toEqual(["claude", "-p"]);
@@ -57,14 +68,20 @@ test("each text is cut at 4000 characters and all of them at 12000", async () =>
   expect(r.calls[1]?.cmd[2]).toContain("d".repeat(100)); // the newest text is never the one cut off
 });
 
-test("the answer becomes one line of at most 200 characters without links", async () => {
+test("the answer is cleaned and cut: one short line, at most three things to do, no links", async () => {
   const r = rig({
-    stdout: JSON.stringify({ result: `Two\nlines https://evil.example ${"word ".repeat(80)}` }),
+    stdout: says({
+      what: `Two\nlines https://evil.example ${"word ".repeat(80)}`,
+      todo: ["Read evil.com/login first", 7, "", "b ".repeat(100), "c", "d"],
+    }),
   });
-  const { text } = await r.s.summarize(one(LONG), "en");
+  const { text, todo } = await r.s.summarize(one(LONG), "en");
   expect(text).toStartWith("Two lines word");
-  expect(text).not.toMatch(/evil|\n/);
-  expect(text.length).toBeLessThanOrEqual(200);
+  expect(text.length).toBeLessThanOrEqual(160);
+  expect(todo).toHaveLength(3);
+  expect(todo[0]).toBe("Read first");
+  expect(todo[1]?.length).toBeLessThanOrEqual(90);
+  expect((await rig({ stdout: says({ what: "Ok" }) }).s.summarize(one(LONG), "en")).todo).toEqual([]);
 });
 
 test("any failure gives an excerpt of the newest text, never an error", async () => {
@@ -72,7 +89,8 @@ test("any failure gives an excerpt of the newest text, never an error", async ()
     { code: 1 },
     { stdout: "" },
     { stdout: "not json" },
-    { stdout: JSON.stringify({ result: " " }) },
+    { stdout: JSON.stringify({ result: "Just prose." }) },
+    { stdout: says({ todo: ["x"] }) },
     { stdout: JSON.stringify({ result: "Credit balance is too low", is_error: true }) },
   ]) {
     const got = await rig(bad).s.summarize([...one("older\ntext"), ...one(LONG)], "en");

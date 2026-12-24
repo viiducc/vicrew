@@ -4,7 +4,12 @@ export const shortRepo = (repo: string): string => repo.replace(/^[^/]+\//, "");
 export const shortId = (id: string): string => (id.includes("#") ? id.slice(id.lastIndexOf("#")) : id);
 
 export function truncate(s: string, max: number): string {
-  const chars = [...s.replace(/\s+/g, " ").trim()];
+  const chars = [
+    ...s
+      .replace(/\s+/g, " ")
+      .replace(/\p{Cc}/gu, "")
+      .trim(),
+  ];
   return chars.length <= max ? chars.join("") : `${chars.slice(0, max - 1).join("")}…`;
 }
 
@@ -54,4 +59,9 @@ export function cleanLine(s: string, max: number): string {
   const cut = chars.slice(0, max - 1).join("");
   const space = cut.lastIndexOf(" ");
   return `${(chars[max - 1] === " " || space < 1 ? cut : cut.slice(0, space)).trimEnd()}…`;
+}
+
+/** A ticket or PR title for a message: without leading tags such as `[Bug]`, links or markup. */
+export function cleanTitle(s: string, max: number): string {
+  return cleanLine(s.replace(/^\s*(?:\[[^\]]{1,20}\](?!\()\s*)+/, ""), max) || cleanLine(s, max);
 }

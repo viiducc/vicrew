@@ -3,6 +3,7 @@ import { checkAccess, resolveAccess } from "../../../src/core/access";
 import { ProfileSchema } from "../../../src/core/config";
 import { forgetUnwatched, runEventsTick } from "../../../src/core/events/tick";
 import { Store } from "../../../src/core/state";
+import { plain } from "../../../src/core/style";
 import type { Runner } from "../../../src/util/exec";
 
 const profile = ProfileSchema.parse({
@@ -51,11 +52,13 @@ function rig() {
       runner,
       channel: {
         send: async (t) => {
-          sent.push(t);
+          sent.push(plain(t));
           return { ok: true };
         },
       },
-      summarizer: { summarize: async (t) => ({ text: t.map((x) => x.body).join(" / "), excerpt: false }) },
+      summarizer: {
+        summarize: async (t) => ({ text: t.map((x) => x.body).join(" / "), todo: [], excerpt: false }),
+      },
       now: () => st.now,
       log: (m) => logs.push(m),
       ...(settleMs === undefined ? {} : { settleMs }),
@@ -74,9 +77,7 @@ test("a comment on a read-only repo is told in chat, and nothing is written to G
   expect(r.sent).toEqual([]);
   r.st.now += 120_000;
   await r.tick();
-  expect(r.sent).toEqual([
-    "💬 api#9 · lan commented\nplease check\nhttps://github.com/o/api/pull/9#issuecomment-1",
-  ]);
+  expect(r.sent).toEqual(["💬 t\nlan commented · api #9\n\nplease check\n\nhttps://github.com/o/api/pull/9"]);
   const readOnly = Object.fromEntries(Object.keys(resolveAccess(profile)).map((k) => [k, "read" as const]));
   const none: Runner = async () => ({ code: 1, stdout: "", stderr: "" });
   for (const c of r.cmds) expect((await checkAccess(c, { table: readOnly, runner: none })).allow).toBe(true);

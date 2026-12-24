@@ -19,6 +19,7 @@ import { acquireLock, releaseLock, runDaemon } from "./core/daemon";
 import { forgetUnwatched, runEventsTick } from "./core/events/tick";
 import { generateReport } from "./core/generate";
 import { isValidProfileName, profileDir } from "./core/paths";
+import { plain } from "./core/style";
 import { SAMPLES, TEMPLATE_NAMES } from "./core/templates";
 import { runWorkTick } from "./core/work";
 import { installLaunchd } from "./init/launchd";
@@ -140,7 +141,7 @@ export async function main(argv: string[]): Promise<number> {
     const lang = opt("lang") === "en" ? "en" : "vi";
     const only = rest.find((a) => !a.startsWith("--") && (TEMPLATE_NAMES as readonly string[]).includes(a));
     for (const n of only ? [only as (typeof TEMPLATE_NAMES)[number]] : TEMPLATE_NAMES)
-      console.log(`── ${n} ──\n${SAMPLES[n](lang)}\n`);
+      console.log(`── ${n} ──\n${plain(SAMPLES[n](lang))}\n`);
     return 0;
   }
 

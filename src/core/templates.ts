@@ -1,9 +1,18 @@
+import type { Summary } from "../adapters/summary/claude";
 import type { InboxEvent } from "./events/types";
-import { bullet, capList, cleanLine, type Lang, shortRepo, truncate } from "./format";
+import { bullet, capList, cleanTitle, type Lang, shortRepo, truncate } from "./format";
 import { renderReport } from "./report";
+import { bold, styled } from "./style";
 
 const L = <A>(lang: Lang, vi: A, en: A): A => (lang === "vi" ? vi : en);
-const mr = (repo: string, n: number, title: string) => `${shortRepo(repo)} #${n} ${truncate(title, 72)}`;
+
+/** Every message has the same shape: a headline block, then blocks of details, one blank line apart. */
+const blocks = (...bs: string[][]): string =>
+  bs
+    .filter((b) => b.length > 0)
+    .map((b) => b.join("\n"))
+    .join("\n\n");
+const ref = (repo: string, n: number) => `${shortRepo(repo)} #${n}`;
 
 export function renderMrOpened(
   m: {
@@ -23,16 +32,20 @@ export function renderMrOpened(
     incomplete: L(lang, "chưa đầy đủ", "incomplete"),
     off: L(lang, "tắt", "off"),
   };
-  return [
-    `🔀 ${L(lang, "Đã mở MR", "MR opened")}`,
-    mr(m.repo, m.number, m.title),
-    ...(m.ticket ? [`${L(lang, "Ticket", "Ticket")}: ${m.ticket}`] : []),
-    `${L(lang, "Quét bảo mật", "Security scan")}: ${scan[m.scan ?? "off"]}`,
-    ...(m.verify && m.verify !== "off"
-      ? [`QA: ${m.verify === "pass" ? L(lang, "đạt", "passed") : L(lang, "lỗi", "failed")}`]
-      : []),
-    m.url,
-  ].join("\n");
+  return blocks(
+    [
+      `🔀 ${bold(L(lang, "Đã mở MR", "MR opened"))}`,
+      cleanTitle(m.title, 90),
+      ref(m.repo, m.number) + (m.ticket ? ` · ticket ${m.ticket}` : ""),
+    ],
+    [
+      `${L(lang, "Quét bảo mật", "Security scan")}: ${scan[m.scan ?? "off"]}`,
+      ...(m.verify && m.verify !== "off"
+        ? [`QA: ${m.verify === "pass" ? L(lang, "đạt", "passed") : L(lang, "lỗi", "failed")}`]
+        : []),
+    ],
+    [m.url],
+  );
 }
 
 export function renderReviewResult(
@@ -47,17 +60,17 @@ export function renderReviewResult(
   },
   lang: Lang,
 ): string {
+  const round = r.round ? ` (${L(lang, "vòng", "round")} ${r.round})` : "";
   const head = {
-    pass: `✅ ${L(lang, "Review đạt", "Review passed")}`,
-    blocked: `⛔ ${L(lang, "Review chặn merge, đang sửa", "Review blocked the merge, fixing")}`,
-    "needs-human": `🙋 ${L(lang, "Cần người merge hoặc quyết định", "Needs a human to merge or decide")}`,
+    pass: `✅ ${styled("good", L(lang, "Review đạt", "Review passed") + round)}`,
+    blocked: `⛔ ${styled("bad", L(lang, "Review chặn merge, đang sửa", "Review blocked the merge, fixing") + round)}`,
+    "needs-human": `🙋 ${styled("warn", L(lang, "Cần người merge hoặc quyết định", "Needs a human to merge or decide") + round)}`,
   }[r.verdict];
-  return [
-    head + (r.round ? ` (${L(lang, "vòng", "round")} ${r.round})` : ""),
-    mr(r.repo, r.number, r.title),
-    ...(r.summary ? [truncate(r.summary, 300)] : []),
-    r.url,
-  ].join("\n");
+  return blocks(
+    [head, cleanTitle(r.title, 90), ref(r.repo, r.number)],
+    r.summary ? [truncate(r.summary, 300)] : [],
+    [r.url],
+  );
 }
 
 export function renderBuildStatus(
@@ -65,16 +78,15 @@ export function renderBuildStatus(
   lang: Lang,
 ): string {
   const head = {
-    success: `🟢 ${L(lang, "Build thành công", "Build succeeded")}`,
-    failed: `🔴 ${L(lang, "Build lỗi", "Build failed")}`,
-    running: `🟡 ${L(lang, "Đang build", "Build running")}`,
+    success: `🟢 ${styled("good", L(lang, "Build thành công", "Build succeeded"))}`,
+    failed: `🔴 ${styled("bad", L(lang, "Build lỗi", "Build failed"))}`,
+    running: `🟡 ${bold(L(lang, "Đang build", "Build running"))}`,
   }[b.status];
-  return [
-    head,
-    `${b.app} · ${b.branch}`,
-    ...(b.detail ? [truncate(b.detail, 300)] : []),
-    ...(b.url ? [b.url] : []),
-  ].join("\n");
+  return blocks(
+    [head, `${b.app} · ${b.branch}`],
+    b.detail ? [truncate(b.detail, 300)] : [],
+    b.url ? [b.url] : [],
+  );
 }
 
 export function renderTicketUpdate(
@@ -82,16 +94,11 @@ export function renderTicketUpdate(
   lang: Lang,
 ): string {
   const head = {
-    started: `▶️ ${L(lang, "Bắt đầu ticket", "Started ticket")}`,
-    done: `🎉 ${L(lang, "Xong ticket", "Finished ticket")}`,
-    blocked: `🛑 ${L(lang, "Ticket bị vướng", "Ticket blocked")}`,
+    started: `▶️ ${bold(`${L(lang, "Bắt đầu ticket", "Started ticket")} ${t.id}`)}`,
+    done: `🎉 ${styled("good", `${L(lang, "Xong ticket", "Finished ticket")} ${t.id}`)}`,
+    blocked: `🛑 ${styled("bad", `${L(lang, "Ticket bị vướng", "Ticket blocked")} ${t.id}`)}`,
   }[t.state];
-  return [
-    head,
-    `${t.id} ${truncate(t.title, 72)}`,
-    ...(t.note ? [truncate(t.note, 300)] : []),
-    ...(t.url ? [t.url] : []),
-  ].join("\n");
+  return blocks([head, cleanTitle(t.title, 90)], t.note ? [truncate(t.note, 300)] : [], t.url ? [t.url] : []);
 }
 
 export function renderSecurityFindings(
@@ -99,22 +106,25 @@ export function renderSecurityFindings(
   lang: Lang,
 ): string {
   const { shown, more } = capList(s.top, 5);
-  return [
-    s.ok
-      ? `🛡️ ${L(lang, "Quét bảo mật đạt", "Security scan passed")}`
-      : `🚨 ${L(lang, "Quét bảo mật phát hiện lỗi", "Security scan found problems")}`,
-    `${shortRepo(s.repo)} · ${s.total} ${L(lang, "phát hiện", "findings")}, ${s.blocking} ${L(lang, "chặn", "blocking")}`,
-    ...shown.map((x) => bullet(truncate(x, 100))),
-    ...(more ? [` ${L(lang, `…và ${more} mục nữa`, `…and ${more} more`)}`] : []),
-  ].join("\n");
+  return blocks(
+    [
+      s.ok
+        ? `🛡️ ${styled("good", L(lang, "Quét bảo mật đạt", "Security scan passed"))}`
+        : `🚨 ${styled("bad", L(lang, "Quét bảo mật phát hiện lỗi", "Security scan found problems"))}`,
+      `${shortRepo(s.repo)} · ${s.total} ${L(lang, "phát hiện", "findings")}, ${s.blocking} ${L(lang, "chặn", "blocking")}`,
+    ],
+    [
+      ...shown.map((x) => bullet(truncate(x, 100), 0)),
+      ...(more ? [L(lang, `…và ${more} mục nữa`, `…and ${more} more`)] : []),
+    ],
+  );
 }
 
 export function renderIdleWork(w: { activity: string; outcome: string }, lang: Lang): string {
-  return [
-    `💤 ${L(lang, "Rảnh việc, đang làm", "Idle, working on")}`,
-    truncate(w.activity, 100),
-    `${L(lang, "Kết quả", "Result")}: ${truncate(w.outcome, 200)}`,
-  ].join("\n");
+  return blocks(
+    [`💤 ${bold(L(lang, "Rảnh việc, đang làm", "Idle, working on"))}`, truncate(w.activity, 100)],
+    [`${L(lang, "Kết quả", "Result")}: ${truncate(w.outcome, 200)}`],
+  );
 }
 
 export function renderWeekly(
@@ -122,73 +132,90 @@ export function renderWeekly(
   lang: Lang,
 ): string {
   const { shown, more } = capList(w.highlights, 6);
-  return [
-    `📊 ${L(lang, "Tổng kết tuần", "Weekly summary")} ${w.week}`,
-    `${w.merged} ${L(lang, "PR đã merge", "PRs merged")} · ${w.closed} ${L(lang, "issue đã đóng", "issues closed")} · ${w.fixRounds} ${L(lang, "vòng sửa theo review", "review fix rounds")}`,
-    ...shown.map((x) => bullet(truncate(x, 90))),
-    ...(more ? [` ${L(lang, `…và ${more} mục nữa`, `…and ${more} more`)}`] : []),
-  ].join("\n");
+  return blocks(
+    [
+      `📊 ${bold(`${L(lang, "Tổng kết tuần", "Weekly summary")} ${w.week}`)}`,
+      `${w.merged} ${L(lang, "PR đã merge", "PRs merged")} · ${w.closed} ${L(lang, "issue đã đóng", "issues closed")} · ${w.fixRounds} ${L(lang, "vòng sửa theo review", "review fix rounds")}`,
+    ],
+    [
+      ...shown.map((x) => bullet(truncate(x, 90), 0)),
+      ...(more ? [L(lang, `…và ${more} mục nữa`, `…and ${more} more`)] : []),
+    ],
+  );
 }
 
 export function renderAlert(a: { what: string; action: string }, lang: Lang): string {
-  return [
-    `🚨 ${L(lang, "Cần chú ý", "Needs attention")}`,
-    truncate(a.what, 200),
-    `${L(lang, "Việc cần làm", "Next step")}: ${truncate(a.action, 200)}`,
-  ].join("\n");
+  return blocks(
+    [`🚨 ${styled("bad", L(lang, "Cần chú ý", "Needs attention"))}`, truncate(a.what, 200)],
+    [`👉 ${bold(L(lang, "Việc cần làm:", "Next step:"))} ${truncate(a.action, 200)}`],
+  );
 }
 
-/** One card for the events of one ticket or PR. `summary` is already plain text. */
-export function renderEvent(
-  g: { events: InboxEvent[]; summary: string; excerpt: boolean },
-  lang: Lang,
-): string {
-  const { events } = g;
-  const newest = events.reduce((a, b) => (Date.parse(b.createdAt) > Date.parse(a.createdAt) ? b : a));
-  const opened = events.find((e) => e.kind === "ticket_opened");
+/** The page itself: the part after # makes a link three lines long on a phone. */
+const pageUrl = (url: string) => url.split("#")[0] as string;
+const authorsOf = (events: InboxEvent[]) => {
+  const { shown, more } = capList([...new Set(events.map((e) => e.author))], 3);
+  return shown.join(", ") + (more ? ` +${more}` : "");
+};
+const isComment = (e: InboxEvent) =>
+  e.kind !== "ticket_opened" && (e.reviewState === undefined || e.reviewState === "commented");
+const countOf = (events: InboxEvent[], lang: Lang) => {
+  const n = events.length;
+  return events.every(isComment)
+    ? `${n} ${L(lang, "bình luận", n === 1 ? "comment" : "comments")}`
+    : `${n} ${L(lang, "cập nhật", n === 1 ? "update" : "updates")}`;
+};
+
+/** One card for the events of one ticket or PR. The summary is already plain text. */
+export function renderEvent(g: { events: InboxEvent[]; summary: Summary }, lang: Lang): string {
+  const { events, summary } = g;
+  const first = events[0] as InboxEvent;
+  const opened = events.some((e) => e.kind === "ticket_opened");
   const state = (["changes_requested", "approved"] as const).find((s) =>
     events.some((e) => e.reviewState === s),
   );
   const icon = state === "changes_requested" ? "⛔" : state === "approved" ? "✅" : opened ? "🆕" : "💬";
   const did =
     state === "changes_requested"
-      ? L(lang, "yêu cầu sửa", "requested changes")
+      ? styled("bad", L(lang, "yêu cầu sửa", "requested changes"))
       : state === "approved"
-        ? L(lang, "đã duyệt", "approved")
+        ? styled("good", L(lang, "đã duyệt", "approved"))
         : opened
           ? L(lang, "mở ticket", "opened a ticket")
           : L(lang, "bình luận", "commented");
-  const { shown, more } = capList([...new Set(events.map((e) => e.author))], 3);
-  const who = shown.join(", ") + (more ? ` +${more}` : "");
+  const place = ref(first.repo, first.number);
+  const title = cleanTitle(events.find((e) => e.title)?.title ?? "", 90);
+  // several events: say how many, and still name the one that decides
   const what =
-    events.length === 1 ? `${who} ${did}` : `${who}: ${events.length} ${L(lang, "cập nhật", "updates")}`;
-  const title = opened ? cleanLine(opened.title, 100) : "";
-  return [
-    `${icon} ${shortRepo(newest.repo)}#${newest.number} · ${what}`,
-    ...(title ? [title] : []),
-    ...(g.summary ? [`${g.excerpt ? L(lang, "Trích: ", "Excerpt: ") : ""}${g.summary}`] : []),
-    newest.url,
-  ].join("\n");
+    events.length === 1
+      ? `${authorsOf(events)} ${did}`
+      : `${authorsOf(events)} · ${countOf(events, lang)}${state ? ` · ${did}` : ""}`;
+  return blocks(
+    [`${icon} ${bold(title || place)}`, title ? `${what} · ${place}` : what],
+    summary.text ? [`${summary.excerpt ? L(lang, "Trích: ", "Excerpt: ") : ""}${summary.text}`] : [],
+    summary.todo.length
+      ? [`👉 ${bold(L(lang, "Cần làm:", "To do:"))}`, ...summary.todo.map((x) => bullet(x, 0))]
+      : [],
+    [pageUrl(first.url)],
+  );
 }
 
 /** Many events in one message; each group is one ticket or PR. */
 export function renderEventDigest(groups: InboxEvent[][], lang: Lang): string {
   const total = groups.reduce((n, g) => n + g.length, 0);
-  const { shown, more } = capList(groups, 10);
-  return [
-    `🗂️ ${total} ${L(lang, "cập nhật ở", total === 1 ? "update in" : "updates in")} ${groups.length} ${L(lang, "nơi", groups.length === 1 ? "place" : "places")}`,
-    ...shown.flatMap(([e, ...rest]) =>
-      e
-        ? [
-            bullet(
-              `${shortRepo(e.repo)}#${e.number} (${rest.length + 1}) ${cleanLine(e.title, 60)}`.trimEnd(),
-              0,
-            ),
-          ]
-        : [],
-    ),
-    ...(more ? [L(lang, `…và ${more} mục nữa`, `…and ${more} more`)] : []),
-  ].join("\n");
+  const { shown, more } = capList(groups, 8);
+  return blocks(
+    [`🗂️ ${bold(`${total} ${L(lang, "cập nhật mới", total === 1 ? "new update" : "new updates")}`)}`],
+    ...shown.map((events) => {
+      const e = events[0] as InboxEvent;
+      return [
+        bold(`#${e.number} ${cleanTitle(e.title, 60)}`.trimEnd()),
+        `${shortRepo(e.repo)} · ${authorsOf(events)} · ${countOf(events, lang)}`,
+        pageUrl(e.url),
+      ];
+    }),
+    more ? [L(lang, `…và ${more} mục nữa`, `…and ${more} more`)] : [],
+  );
 }
 
 export const TEMPLATE_NAMES = [
@@ -368,12 +395,15 @@ export const SAMPLES: Record<TemplateName, (lang: Lang) => string> = {
     renderEvent(
       {
         events: [sampleEvent],
-        summary: L(
-          lang,
-          "Tổng tiền sai khi có giảm giá, cần sửa trước khi merge.",
-          "The total is wrong with a discount; fix it before merging.",
-        ),
-        excerpt: false,
+        summary: {
+          text: L(lang, "Tổng tiền sai khi có mã giảm giá.", "The total is wrong with a discount code."),
+          todo: L(
+            lang,
+            ["Sửa trước khi merge", "Thêm test cho giỏ hàng có mã giảm giá"],
+            ["Fix it before merging", "Add a test for a cart with a discount code"],
+          ),
+          excerpt: false,
+        },
       },
       lang,
     ),
@@ -381,7 +411,15 @@ export const SAMPLES: Record<TemplateName, (lang: Lang) => string> = {
     renderEventDigest(
       [
         [sampleEvent, sampleEvent, sampleEvent],
-        [{ ...sampleEvent, repo: "acme/shop-tickets", number: 51, title: "Stock-in totals do not add up" }],
+        [
+          {
+            ...sampleEvent,
+            repo: "acme/shop-tickets",
+            number: 51,
+            title: "Stock-in totals do not add up",
+            url: "https://github.com/acme/shop-tickets/issues/51",
+          },
+        ],
       ],
       lang,
     ),
