@@ -8,7 +8,23 @@ export type GuardOpts = {
 };
 export type Verdict = { allow: true } | { allow: false; rule: string; reason: string };
 
-const deny = (rule: string, reason: string): Verdict => ({ allow: false, rule, reason });
+/** Hides the user and password of every URL in a text, so it may be logged or sent. */
+export const redactUrls = (s: string) => s.replace(/:\/\/\S*@/g, "://***@");
+/** The name of a flag without its value (`--x=secret` and `-xsecret` lose the secret). */
+export const flagName = (a: string) => (a.startsWith("--") ? (a.split("=")[0] as string) : a.slice(0, 2));
+
+const deny = (rule: string, reason: string): Verdict => ({ allow: false, rule, reason: redactUrls(reason) });
+
+/** A command vicrew's own rules refused. It would be refused again, so callers hand over instead of retrying. */
+export class GuardDenied extends Error {
+  constructor(
+    readonly rule: string,
+    readonly reason: string,
+  ) {
+    super(`guard blocked (${rule}): ${reason}`);
+    this.name = "GuardDenied";
+  }
+}
 const ALLOW: Verdict = { allow: true };
 const READ_ONLY = new Set([
   "cat",
@@ -62,6 +78,19 @@ export function gitSubcommand(argv: string[]): { at: number; globals: string[]; 
     }
   }
   return { at: i, globals: argv.slice(1, i), known };
+}
+
+/**
+ * Why a git command other than `push` may still write to a remote; undefined when it does not.
+ * `args` start at the subcommand.
+ */
+export function indirectPush([sub = "", ...args]: string[]): string | undefined {
+  if (sub === "send-pack") return "git send-pack is not accepted";
+  if ((sub === "subtree" || sub === "lfs") && args.includes("push")) return `git ${sub} push is not accepted`;
+  const runs = sub === "rebase" || sub === "bisect" || (sub === "submodule" && args.includes("foreach"));
+  if (runs && /(^|[^\w-])(gh|git\s(.*\s)?(push|send-pack))($|[^\w-])/is.test(args.join(" ")))
+    return `git ${sub} may not run gh or git push`;
+  return undefined;
 }
 
 /** The argv of a command that is exactly one simple `gh ...` or `git ...` call; undefined for anything else. */
@@ -155,7 +184,8 @@ const KEYWORDS = new Set([
   "coproc",
 ]);
 const isEnvAssign = (t: string) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(t);
-const baseName = (t: string | undefined) => (t ?? "").split("/").pop() ?? "";
+/** Program name without its directory, in lower case: macOS runs `GH` as `gh`. */
+export const baseName = (t: string | undefined) => ((t ?? "").split("/").pop() ?? "").toLowerCase();
 const TRAILING_REDIRECT = /(?:\s+(?:2>&1|>\/dev\/null|2>\/dev\/null))+\s*$/;
 
 /** Plain word characters, spaces and whole quoted strings only; `--flag="a b"` is the one joined-quote form. */
@@ -188,7 +218,7 @@ function isPlain(seg: string): boolean {
  */
 function isUnclear(line: string): boolean {
   const bare = line.replace(/\\\n/g, "").replace(/["'\\]/g, "");
-  if (!/(^|[^A-Za-z0-9_-])(gh|git)($|[^A-Za-z0-9_-])/.test(bare)) return false;
+  if (!/(^|[^A-Za-z0-9_-])(gh|git)($|[^A-Za-z0-9_-])/i.test(bare)) return false;
   if (line.includes("\\")) return true;
   for (const seg of splitSegments(line)) {
     const body = seg.replace(TRAILING_REDIRECT, "");
@@ -229,7 +259,7 @@ function checkPush(args: string[], o: GuardOpts): Verdict {
     return deny("push-needs-bot-branch", `name a ${bot}* branch explicitly (current branch is not one)`);
   }
   for (const r of refs) {
-    const dst = refName(r);
+    const dst = refName(redactUrls(r)); // redact first: refName would cut the scheme off
     if (!dst.startsWith(bot))
       return deny("protected-branch", `pushes may only target ${bot}* branches, not "${dst}"`);
   }
@@ -347,7 +377,10 @@ function checkGh(args: string[], o: GuardOpts): Verdict {
   if (grp === "repo" && ["view", "clone"].includes(sub)) return ALLOW;
   if (grp === "run" && ["list", "view"].includes(sub)) return ALLOW;
   if (grp === "search") return ALLOW;
-  return deny("gh-write", `gh ${grp} ${sub} is not allowed`);
+  const shown = [grp, ...(grp?.startsWith("-") ? [] : [sub])].map((a) =>
+    a?.startsWith("-") ? flagName(a) : a,
+  );
+  return deny("gh-write", `gh ${shown.join(" ")} is not allowed`);
 }
 
 const WRAPPERS = new Set(["env", "nohup", "time", "nice", "command", "exec", "xargs", "sudo", "timeout"]);
@@ -373,6 +406,26 @@ const dropAssigns = (argv: string[]) => {
   while (i < argv.length && isEnvAssign(argv[i] as string)) i++;
   return argv.slice(i);
 };
+
+const GH_GROUPS = new Set(
+  "pr issue api repo release workflow run label secret variable gist project auth search ruleset cache".split(
+    " ",
+  ),
+);
+const GIT_WRITERS = new Set(["push", "send-pack", "subtree", "lfs", "submodule", "rebase", "bisect"]);
+
+/** Whether the words after some other program look like a gh, git or `sh -c` command it would run. */
+function startsCommand(argv: string[]): boolean {
+  if (isEnvAssign(argv[0] as string)) return false;
+  const bin = baseName(argv[0]);
+  if (bin === "gh") return GH_GROUPS.has(argv[1] ?? "");
+  if (SHELLS.has(bin)) return argv.some((t) => /^-[A-Za-z]*c[A-Za-z]*$/.test(t));
+  if (bin !== "git") return false;
+  const g = gitSubcommand(argv);
+  return (
+    GIT_WRITERS.has(argv[g.at] ?? "") || (!g.known && argv.some((t) => t === "push" || t === "send-pack"))
+  );
+}
 
 /** Innermost simple commands of one argv; undefined when a script inside cannot be judged. */
 function unwrap(argv0: string[]): string[][] | undefined {
@@ -415,7 +468,16 @@ function unwrap(argv0: string[]): string[][] | undefined {
     const inner = rest.filter((t) => !isEnvAssign(t));
     return inner.length ? unwrap(inner) : [argv];
   }
-  return [argv];
+  const out = [argv];
+  // the arguments of a direct gh or git command are its own text; any other program may be a launcher
+  if (bin === "gh" || bin === "git") return out;
+  for (let i = 1; i < argv.length; i++) {
+    if (!startsCommand(argv.slice(i))) continue;
+    const r = unwrap(argv.slice(i));
+    if (!r) return undefined;
+    out.push(...r);
+  }
+  return out;
 }
 
 function segmentsOf(cmd: string | string[]): string[][] | undefined {
@@ -470,6 +532,8 @@ function checkSimple(argv: string[], o: GuardOpts): Verdict {
   if (bin === "git") {
     const g = gitSubcommand(argv);
     if (!g.known) return deny("unclear-command", "a git global option here cannot be judged");
+    const indirect = indirectPush(argv.slice(g.at));
+    if (indirect) return deny("indirect-push", indirect);
     if (argv[g.at] === "push") return checkPush(argv.slice(g.at + 1), o);
   }
   if (bin === "gh") return checkGh(argv.slice(1), o);
@@ -500,12 +564,16 @@ export function checkCommand(cmd: string | string[], o: GuardOpts): Verdict {
   return ALLOW;
 }
 
-/** Records a refused command as a `guard_denied` event. */
+/** Records a refused command as a `guard_denied` event, without URL credentials. */
 export function recordDenied(
   store: { addEvent: (e: { ts: number; kind: string; detail: string }) => unknown },
   now: () => number,
   rule: string,
   cmd: string[],
 ): void {
-  store.addEvent({ ts: now(), kind: "guard_denied", detail: `${rule}: ${cmd.join(" ").slice(0, 200)}` });
+  store.addEvent({
+    ts: now(),
+    kind: "guard_denied",
+    detail: `${rule}: ${redactUrls(cmd.join(" ")).slice(0, 200)}`,
+  });
 }

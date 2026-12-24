@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { checkCommand, parseGhApi, simpleCommands } from "../../src/core/guard";
+import { checkCommand, parseGhApi, recordDenied, simpleCommands } from "../../src/core/guard";
 
 const o = { integrationBranch: "develop", claimLabel: "crew-doing", doneLabel: "done" };
 const ok = (c: string | string[]) => expect(checkCommand(c, o).allow).toBe(true);
@@ -295,4 +295,94 @@ test("fix r1 R10: eval, source, builtin and shells are refused anywhere in a gh 
   ok("git diff -- .");
   no("git --attr-source HEAD push origin main");
   no("git --config-env x=y push origin main");
+});
+
+test("F2: a write behind any launcher is found; reads and plain text stay allowed", () => {
+  for (const c of [
+    "rtk gh pr merge 1",
+    "caffeinate -i gh pr merge 1",
+    "setsid gh pr merge 1",
+    "npx gh pr merge 1",
+    "find . -exec gh pr merge 1 ';'",
+    "GH pr merge 1",
+    "/usr/local/bin/GH pr merge 1",
+    "setsid bash -c 'gh pr merge 1'",
+    ["caffeinate", "-i", "gh", "pr", "merge", "1"],
+  ])
+    no(c, "no-merge");
+  for (const c of ["rtk git push origin main", "rtk git -C /x push origin main", "GIT push origin main"])
+    no(c, "protected-branch");
+  no("rtk git --attr-source HEAD push origin main", "unclear-command");
+  expect(simpleCommands("rtk gh pr view 1")).toEqual([
+    ["rtk", "gh", "pr", "view", "1"],
+    ["gh", "pr", "view", "1"],
+  ]);
+  for (const c of [
+    "rtk gh pr view 1 --repo o/api",
+    "rtk git status",
+    "which gh",
+    "command -v gh",
+    "brew install git --quiet",
+    "npx gh-pages --help",
+    "echo gh is great",
+    ["echo", "gh is great"],
+    ["git", "commit", "-m", "run gh pr merge"],
+    ["git", "commit", "-m", "gh", "pr", "merge"],
+    ["gh", "pr", "comment", "1", "--repo", "o/a", "--body", "gh pr merge 1 && git push origin main"],
+    ["gh", "pr", "comment", "1", "--repo", "o/a", "--body", "git", "push"],
+  ])
+    ok(c);
+});
+
+const INDIRECT_PUSHES: (string | string[])[] = [
+  "git subtree push --prefix x https://github.com/o/api.git bot/1-x",
+  "git subtree --prefix x push origin bot/1-x",
+  "git lfs push origin bot/1-x",
+  "git send-pack origin bot/1-x",
+  "git submodule foreach 'git push origin x'",
+  "git submodule foreach --recursive git push origin x",
+  "git submodule foreach 'gh pr comment 1 --repo o/api --body hi'",
+  "git rebase --exec 'git push origin x' main",
+  "git rebase --exec='git push origin x' main",
+  "git rebase -x 'gh pr merge 1' main",
+  ["git", "-C", "/x", "rebase", "-ix", "git push origin x", "main"],
+  "rtk git rebase --exec 'git push origin x' main",
+  "rtk git lfs push origin bot/1-x",
+];
+test("F2: git subcommands that push or run a write are refused", () => {
+  for (const c of INDIRECT_PUSHES) no(c, "indirect-push");
+  for (const c of [
+    "git subtree pull --prefix x origin develop",
+    "git lfs pull",
+    "git submodule update --init",
+    "git submodule foreach 'git status'",
+    "git submodule add https://github.com/o/gh",
+    "git rebase origin/gh-pages",
+    "git rebase bot/3-git-push-fix",
+    "git rebase --exec 'bun test' main",
+  ])
+    ok(c);
+});
+
+test("F6: refused commands and reasons never show a credential", () => {
+  const events: string[] = [];
+  const store = { addEvent: (e: { detail: string }) => events.push(e.detail) };
+  const url = "https://user:TOKEN123@github.com/o/api.git";
+  recordDenied(store, () => 1, "r", ["git", "push", url, "ssh://user:TO/KEN123@h/x"]);
+  recordDenied(store, () => 1, "r", ["git", "push", `https://user:${"TOKEN123".repeat(40)}@github.com/o/a`]);
+  expect(events[0]).toBe("r: git push https://***@github.com/o/api.git ssh://***@h/x");
+  const reasons = [
+    ["git", "push", "--receive-pack", "x", url],
+    ["gh", "api", "-XDELETE", url],
+    ["gh", "--token=TOKEN123", "pr"],
+    ["gh", "--token", "TOKEN123"],
+    ["gh", "auth", "--with-token=TOKEN123"],
+  ].map((c) => {
+    const v = checkCommand(c, o);
+    return v.allow ? "ALLOWED" : v.reason;
+  });
+  for (const t of [...events, ...reasons]) {
+    expect(t).not.toBe("ALLOWED");
+    for (const part of ["TOKEN", "KEN123", "user:"]) expect(t).not.toContain(part);
+  }
 });

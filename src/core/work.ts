@@ -288,7 +288,10 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
           break;
         case "open-mr": {
           state("coder", "working", `MR #${j.id}`);
-          await run(["git", "push", "-u", "origin", j.branch], { cwd: j.worktree, timeoutMs: 120_000 });
+          await run(["git", "push", "-u", "--no-recurse-submodules", "origin", j.branch], {
+            cwd: j.worktree,
+            timeoutMs: 120_000,
+          });
           const body = `Ticket: ${j.url}\n\n${j.summary ?? ""}\n\nChecks: ${w.checks.length ? "passed" : "none configured"} · Security scan: ${j.scan}${j.verify && j.verify !== "off" ? `\n\n${j.verifyText ?? ""}` : ""}`;
           const r = await run(
             [
@@ -347,7 +350,10 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
               "blocked",
               lang === "vi" ? "kiểm tra lỗi sau khi sửa theo review" : "checks fail after the review fixes",
             );
-          await run(["git", "push", "origin", j.branch], { cwd: j.worktree, timeoutMs: 120_000 });
+          await run(["git", "push", "--no-recurse-submodules", "origin", j.branch], {
+            cwd: j.worktree,
+            timeoutMs: 120_000,
+          });
           j.fixRounds = action.round;
           saveJob(j);
           await say(

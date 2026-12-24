@@ -205,14 +205,14 @@ test("an unknown target is refused, and one bad repo or segment refuses the whol
 });
 
 test("git push is judged on the real push URLs", async () => {
-  const push = "git push -u origin bot/1-x";
+  const push = "git push -u --no-recurse-submodules origin bot/1-x";
   for (const u of ["git@github.com:o/app.git", "https://github.com/O/App", "git@github-work:o/app.git"])
     expect(await allowed(push, urls(u))).toBe(true);
   expect(await allowed(push, urls("git@github.com:o/api.git"))).toBe(false);
   expect(await allowed(push, urls("git@github.com:o/app.git", "git@github.com:o/api.git"))).toBe(false);
   expect(await allowed(push, urls("https://gitlab.com/o/app.git"))).toBe(false);
-  expect(await allowed("git push https://github.com/o/api.git bot/1-x")).toBe(false);
-  expect(await allowed("git push -o origin https://github.com/o/api.git bot/1-x")).toBe(false);
+  expect(await allowed("git push --no-recurse-submodules https://github.com/o/api.git bot/1-x")).toBe(false);
+  expect(await allowed("git push --no-recurse-submodules -o origin https://github.com/o/api.git bot/1-x")).toBe(false);
   expect(await allowed("git push")).toBe(false); // no remote named
   expect(await allowed(push, async () => ({ code: 2, stdout: "", stderr: "no such remote" }))).toBe(false);
 });
@@ -223,7 +223,7 @@ test("the push URL is resolved in the same place the push would run", async () =
     seen.push([cmd, o?.cwd]);
     return { code: 0, stdout: "git@github.com:o/app.git\n", stderr: "" };
   };
-  await checkAccess("git -C /code/app push origin bot/1-x", { table, runner, cwd: "/wt" });
+  await checkAccess("git -C /code/app push --no-recurse-submodules origin bot/1-x", { table, runner, cwd: "/wt" });
   expect(seen).toEqual([[["git", "-C", "/code/app", "remote", "get-url", "--push", "--all", "origin"], "/wt"]]);
 });
 

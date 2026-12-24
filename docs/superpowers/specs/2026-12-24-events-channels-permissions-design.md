@@ -75,7 +75,7 @@ New profile section:
 
 - A repo missing from `access` is `read`.
 - One shared check, given the command, its working directory and the access table, runs before every external command from the work loop, reviewer and chat actions, in addition to the current guards. It fails closed: a GitHub write whose target repo cannot be determined is refused. Writes through `gh` must name the repo with `--repo`/`-R` or in the API path; the current directory and `GH_REPO` are never used to infer it.
-- `git push` is checked against the push URL of the named remote, resolved in the working directory.
+- `git push` is checked against the push URL of the named remote, resolved in the working directory. It must carry `--no-recurse-submodules`, so submodules are never pushed along.
 - The reviewer's opt-in squash merge needs `write` as well as its existing settings.
 - Refusals are logged as `guard_denied` and shown in the chat when a person triggered them.
 - Validation: `work.repos` need `write`; `reviewer.repos` need `comment` or higher; the tracker needs `comment` or higher when `work` is on.

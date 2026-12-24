@@ -1,6 +1,16 @@
 import type { Runner } from "../util/exec";
 import type { Profile } from "./config";
-import { directCommand, gitSubcommand, parseGhApi, simpleCommands } from "./guard";
+import {
+  baseName,
+  directCommand,
+  flagName,
+  GuardDenied,
+  gitSubcommand,
+  indirectPush,
+  parseGhApi,
+  redactUrls,
+  simpleCommands,
+} from "./guard";
 
 export type AccessLevel = "read" | "comment" | "write";
 export type AccessTable = Record<string, AccessLevel>;
@@ -14,11 +24,13 @@ export function atLeast(have: AccessLevel, need: AccessLevel): boolean {
 const PART = "[A-Za-z0-9_.-]+";
 const BARE = new RegExp(`^(${PART})/(${PART})$`);
 const WEB = new RegExp(
-  `^(?:https?://(?:[^/@\\s]*@)?)?(?:www\\.)?([^/@:\\s]+)/(${PART})/(${PART})(?:[/?#].*)?$`,
+  `^(?:https?://(?:[^/@\\s?#]*@)?)?(?:www\\.)?([^/@:\\s]+)/(${PART})/(${PART})(?:[/?#].*)?$`,
   "i",
 );
 const SSH_URL = new RegExp(`^ssh://(?:[^@/\\s]+@)?([^/@:\\s]+)(?::\\d+)?/(${PART})/(${PART})/?$`, "i");
-const SCP = new RegExp(`^[^@/\\s]+@([^:/\\s]+):/?(${PART})/(${PART})/?$`);
+// the user is optional; without one, a single letter is a Windows drive, not a host
+const SCP = new RegExp(`^(?:[^@:/\\s]+@|(?![A-Za-z]:))([^@:/\\s]+):/?(${PART})/(${PART})/?$`);
+const HTTPS_PORT = /^(https:\/\/(?:[^/@\s?#]*@)?[^/@:\s?#]+):443(?=\/)/i;
 
 /** GitHub when the host is github.com; over SSH also ssh.github.com, `github.com-<alias>` or a dotless alias. */
 const isGithub = (host: string, ssh: boolean) => {
@@ -31,7 +43,7 @@ const isGithub = (host: string, ssh: boolean) => {
 
 /** Lower-case `owner/name` from a name, a GitHub URL or an SSH remote; undefined for anything else. */
 export function normalizeRepo(s: string): string | undefined {
-  const t = s.trim();
+  const t = s.trim().replace(HTTPS_PORT, "$1");
   let owner: string | undefined;
   let name: string | undefined;
   const bare = t.match(BARE);
@@ -184,14 +196,19 @@ export function ghNeed(argv: string[]): { level: AccessLevel; repos: string[] } 
 export type AccessVerdict = { allow: true } | { allow: false; rule: "repo-access"; reason: string };
 
 /** Thrown by `withAccess`; the message reads `guard blocked (repo-access): <reason>`. */
-export class AccessDenied extends Error {
-  constructor(readonly reason: string) {
-    super(`guard blocked (repo-access): ${reason}`);
+export class AccessDenied extends GuardDenied {
+  constructor(reason: string) {
+    super("repo-access", reason);
     this.name = "AccessDenied";
   }
 }
 
-const refuse = (reason: string): AccessVerdict => ({ allow: false, rule: "repo-access", reason });
+const refuse = (reason: string): AccessVerdict => ({
+  allow: false,
+  rule: "repo-access",
+  reason: redactUrls(reason),
+});
+const NO_SUBMODULES = "--no-recurse-submodules";
 const PUSH_FLAGS = new Set([
   "-u",
   "--set-upstream",
@@ -204,6 +221,7 @@ const PUSH_FLAGS = new Set([
   "--verbose",
   "--porcelain",
   "--no-verify",
+  NO_SUBMODULES,
 ]);
 const REMOTE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 
@@ -216,7 +234,10 @@ function judge(table: AccessTable, repos: string[], need: AccessLevel): AccessVe
   return undefined;
 }
 
-/** The one accepted push: `git [-C dir]... push [known flags] <remote-name> [refspec...]`. Reasons never hold a URL. */
+/**
+ * The one accepted push: `git [-C dir]... push --no-recurse-submodules [known flags] <remote-name> [refspec...]`.
+ * Without that flag the owner's git config could push submodules too. Reasons never hold a URL.
+ */
 async function checkPush(
   globals: string[],
   args: string[],
@@ -227,9 +248,10 @@ async function checkPush(
   const positional: string[] = [];
   for (const a of args) {
     if (a.startsWith("-")) {
-      if (!PUSH_FLAGS.has(a)) return refuse(`git push flag "${a.slice(0, 20)}" is not accepted`);
+      if (!PUSH_FLAGS.has(a)) return refuse(`git push flag "${flagName(a)}" is not accepted`);
     } else positional.push(a);
   }
+  if (!args.includes(NO_SUBMODULES)) return refuse(`git push needs ${NO_SUBMODULES}`);
   const remote = positional[0];
   if (!remote || !REMOTE_NAME.test(remote))
     return refuse("git push must name a configured remote, not a URL or path");
@@ -258,7 +280,7 @@ export async function checkAccess(
   const direct = directCommand(cmd);
   const notDirect = refuse("a GitHub write must be run directly, as one plain gh or git command");
   for (const argv of cmds) {
-    const bin = (argv[0] ?? "").split("/").pop();
+    const bin = baseName(argv[0]);
     if (bin === "gh") {
       const { level, repos } = ghNeed(argv);
       if (level === "read") continue;
@@ -270,9 +292,9 @@ export async function checkAccess(
       const g = gitSubcommand(argv);
       if (!g.known) return refuse("a git global option here cannot be judged");
       if (g.globals.some((x) => /^alias\./i.test(x))) return refuse("git aliases cannot be judged");
-      const sub = argv[g.at];
-      if (sub === "send-pack") return refuse("git send-pack is not accepted");
-      if (sub !== "push") continue;
+      const indirect = indirectPush(argv.slice(g.at));
+      if (indirect) return refuse(indirect);
+      if (argv[g.at] !== "push") continue;
       if (!direct) return notDirect;
       const v = await checkPush(g.globals, argv.slice(g.at + 1), o);
       if (!v.allow) return v;

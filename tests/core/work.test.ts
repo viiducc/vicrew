@@ -117,7 +117,7 @@ test("new ticket: claim, branch from the integration branch, implement, run chec
   expect(all).toContain("gh issue edit 51 --repo o/tickets --add-label crew-doing");
   expect(all).toMatch(/git -C \/code\/web worktree add .* -b bot\/51-/);
   expect(all).toContain("bun test");
-  expect(all).toMatch(/git push -u origin bot\/51-/);
+  expect(all).toMatch(/git push -u --no-recurse-submodules origin bot\/51-/);
   expect(all).toMatch(/gh pr create --repo o\/web --base develop --head bot\/51-/);
   expect(r.sent.some((s) => s.includes("MR"))).toBe(true);
   expect(r.sent.some((s) => s.includes("#51"))).toBe(true);
@@ -381,7 +381,9 @@ test("a stranger's fork PR with the crew's branch name causes no worker run and 
   expect(r.calls.implement).toBe(0);
   // the fork PR is not adopted: the crew sees no MR of its own and opens one from its own branch
   expect(r.cmds.some((c) => c.startsWith("gh pr create"))).toBe(true);
-  expect(r.cmds.filter((c) => c.startsWith("git push"))).toEqual(["git push -u origin bot/51-x"]);
+  expect(r.cmds.filter((c) => c.startsWith("git push"))).toEqual([
+    "git push -u --no-recurse-submodules origin bot/51-x",
+  ]);
 });
 
 test("without a marker a stranger's BLOCK changes nothing, and it is logged once per PR and author", async () => {

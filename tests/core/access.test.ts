@@ -178,18 +178,20 @@ test("an unknown target is refused, and one bad repo or segment refuses the whol
 });
 
 test("git push is judged on the real push URLs", async () => {
-  const push = "git push -u origin bot/1-x";
+  const push = "git push --no-recurse-submodules -u origin bot/1-x";
   for (const u of ["git@github.com:o/app.git", "https://github.com/O/App", "git@github-work:o/app.git"])
     expect(await allowed(push, urls(u))).toBe(true);
   expect(await allowed(push, urls("git@github.com:o/api.git"))).toBe(false);
   expect(await allowed(push, urls("git@github.com:o/app.git", "git@github.com:o/api.git"))).toBe(false);
   expect(await allowed(push, urls("https://gitlab.com/o/app.git"))).toBe(false);
-  expect(await allowed("git push https://github.com/o/api.git bot/1-x")).toBe(false);
-  expect(await allowed("git push -o origin https://github.com/o/api.git bot/1-x")).toBe(false);
+  expect(await allowed("git push --no-recurse-submodules https://github.com/o/api.git bot/1-x")).toBe(false);
+  expect(
+    await allowed("git push --no-recurse-submodules -o origin https://github.com/o/api.git bot/1-x"),
+  ).toBe(false);
   expect(await allowed("git push")).toBe(false); // no remote named
   expect(await allowed(push, async () => ({ code: 2, stdout: "", stderr: "no such remote" }))).toBe(false);
   expect(await allowed(push, async () => ({ code: 0, stdout: "", stderr: "" }))).toBe(false); // prints nothing
-  expect(await allowed("git push --repo=o/app bot/1-x")).toBe(false);
+  expect(await allowed("git push --no-recurse-submodules --repo=o/app bot/1-x")).toBe(false);
 });
 
 test("the push URL is resolved in the same place the push would run", async () => {
@@ -198,7 +200,11 @@ test("the push URL is resolved in the same place the push would run", async () =
     seen.push([cmd, o?.cwd]);
     return { code: 0, stdout: "git@github.com:o/app.git\n", stderr: "" };
   };
-  await checkAccess("git -C /code/app push origin bot/1-x", { table, runner, cwd: "/wt" });
+  await checkAccess("git -C /code/app push --no-recurse-submodules origin bot/1-x", {
+    table,
+    runner,
+    cwd: "/wt",
+  });
   expect(seen).toEqual([
     [["git", "-C", "/code/app", "remote", "get-url", "--push", "--all", "origin"], "/wt"],
   ]);
@@ -236,22 +242,22 @@ const API = "https://github.com/o/api.git";
 
 test("r1 R7: a write is accepted only as a direct gh or git command", async () => {
   for (const c of [
-    "cd /api && git push origin bot/1-x",
-    "GIT_DIR=/api/.git git push origin bot/1-x",
-    "env GIT_DIR=/api/.git git push origin bot/1-x",
-    ["env", "GIT_DIR=/api/.git", "git", "push", "origin", "bot/1-x"],
-    "env -C /api git push origin bot/1-x",
-    `git remote set-url --push origin ${API} && git push origin bot/1-x`,
+    "cd /api && git push --no-recurse-submodules origin bot/1-x",
+    "GIT_DIR=/api/.git git push --no-recurse-submodules origin bot/1-x",
+    "env GIT_DIR=/api/.git git push --no-recurse-submodules origin bot/1-x",
+    ["env", "GIT_DIR=/api/.git", "git", "push", "--no-recurse-submodules", "origin", "bot/1-x"],
+    "env -C /api git push --no-recurse-submodules origin bot/1-x",
+    `git remote set-url --push origin ${API} && git push --no-recurse-submodules origin bot/1-x`,
     "GH_HOST=x gh pr comment 1 --repo o/app --body y",
     "echo '--repo o/api' | xargs gh pr merge 3 --repo o/app",
     "sudo -u me gh pr merge 3 --repo o/app",
   ])
     expect(await allowed(c)).toBe(false);
   for (const c of [
-    "git push -u origin bot/1-x",
-    "git -C /code/app push origin bot/1-x",
-    ["git", "push", "-u", "origin", "bot/1-x"],
-    ["git", "-C", "/code/app", "push", "origin", "bot/1-x"],
+    "git push --no-recurse-submodules -u origin bot/1-x",
+    "git -C /code/app push --no-recurse-submodules origin bot/1-x",
+    ["git", "push", "--no-recurse-submodules", "-u", "origin", "bot/1-x"],
+    ["git", "-C", "/code/app", "push", "--no-recurse-submodules", "origin", "bot/1-x"],
     "cd /api && git status",
     "bun test && gh pr view 1 --repo o/api",
     "env CI=1 bun test",
@@ -261,25 +267,27 @@ test("r1 R7: a write is accepted only as a direct gh or git command", async () =
 
 test("r1 R8: a push has one strict shape", async () => {
   for (const c of [
-    "git push o/app bot/1-x",
-    `git -c url.${API}.pushInsteadOf=https://github.com/o/app.git push https://github.com/o/app.git bot/1-x`,
-    "git push https://github.com/o/app.git bot/1-x",
-    `git push -fo origin ${API} bot/1-x`,
-    `git push --push-opt origin ${API} bot/1-x`,
-    `git push --receive-pac origin ${API} bot/1-x`,
-    "git --config-env remote.origin.pushurl=X push origin bot/1-x",
-    `git --attr-source HEAD push ${API} bot/1-x`,
-    `git -c alias.p=push p ${API} bot/1-x`,
+    "git push --no-recurse-submodules o/app bot/1-x",
+    `git -c url.${API}.pushInsteadOf=https://github.com/o/app.git push --no-recurse-submodules https://github.com/o/app.git bot/1-x`,
+    "git push --no-recurse-submodules https://github.com/o/app.git bot/1-x",
+    `git push --no-recurse-submodules -fo origin ${API} bot/1-x`,
+    `git push --no-recurse-submodules --push-opt origin ${API} bot/1-x`,
+    `git push --no-recurse-submodules --receive-pac origin ${API} bot/1-x`,
+    "git --config-env remote.origin.pushurl=X push --no-recurse-submodules origin bot/1-x",
+    `git --attr-source HEAD push --no-recurse-submodules ${API} bot/1-x`,
+    `git -c alias.p=push p --no-recurse-submodules ${API} bot/1-x`,
     `git send-pack ${API} bot/1-x`,
-    "git push --recurse-submodules=on-demand origin bot/1-x",
-    "git --git-dir=/api/.git push origin bot/1-x",
+    "git push --no-recurse-submodules --recurse-submodules=on-demand origin bot/1-x",
+    "git --git-dir=/api/.git push --no-recurse-submodules origin bot/1-x",
   ])
     expect(await allowed(c, perRepo)).toBe(false);
-  expect(await allowed("git -C /api push origin bot/1-x", perRepo)).toBe(false);
-  expect(await allowed("git -C /code/app push origin bot/1-x", perRepo)).toBe(true);
-  expect(await allowed("git push origin bot/1-x", urls("git@github.com:o/tickets.git"))).toBe(false); // comment repo
+  expect(await allowed("git -C /api push --no-recurse-submodules origin bot/1-x", perRepo)).toBe(false);
+  expect(await allowed("git -C /code/app push --no-recurse-submodules origin bot/1-x", perRepo)).toBe(true);
+  expect(
+    await allowed("git push --no-recurse-submodules origin bot/1-x", urls("git@github.com:o/tickets.git")),
+  ).toBe(false); // comment repo
   const bad: Runner = async () => ({ code: 1, stdout: "git@github.com:o/app.git\n", stderr: "" });
-  expect(await allowed("git push origin bot/1-x", bad)).toBe(false);
+  expect(await allowed("git push --no-recurse-submodules origin bot/1-x", bad)).toBe(false);
 });
 
 test("r1 R9: reasons never contain a URL or a credential", async () => {
@@ -293,7 +301,7 @@ test("r1 R9: reasons never contain a URL or a credential", async () => {
       table,
       onDenied: (_c, v) => denied.push(v.reason),
     });
-    const err = await run(["git", "push", "origin", "bot/1-x"]).catch((e) => e);
+    const err = await run(["git", "push", "--no-recurse-submodules", "origin", "bot/1-x"]).catch((e) => e);
     expect(err).toBeInstanceOf(AccessDenied);
     for (const text of [err.message, ...denied]) {
       expect(text).not.toContain("SECRET123");
@@ -314,7 +322,7 @@ test("r1: unjudgeable lines are refused and withAccess passes cwd to the push ch
     },
     { table },
   );
-  await run(["git", "push", "origin", "bot/1-x"], { cwd: "/wt" });
+  await run(["git", "push", "--no-recurse-submodules", "origin", "bot/1-x"], { cwd: "/wt" });
   expect(seen).toEqual(["/wt", "/wt"]);
 });
 
@@ -339,17 +347,97 @@ test("R11: common GitHub remotes are recognised, look-alikes are not", async () 
   ];
   for (const u of good) {
     expect(normalizeRepo(u)).toBe("o/app");
-    expect(await allowed("git push origin bot/1-x", urls(u))).toBe(true);
+    expect(await allowed("git push --no-recurse-submodules origin bot/1-x", urls(u))).toBe(true);
   }
   for (const u of bad) {
     expect(normalizeRepo(u)).toBeUndefined();
-    expect(await allowed("git push origin bot/1-x", urls(u))).toBe(false);
+    expect(await allowed("git push --no-recurse-submodules origin bot/1-x", urls(u))).toBe(false);
   }
   const run = withAccess(
     async () => ({ code: 0, stdout: "https://x-access-token:SECRET123@github.com/o/api.git\n", stderr: "" }),
     { table },
   );
-  const err = await run(["git", "push", "origin", "bot/1-x"]).catch((e) => e);
+  const err = await run(["git", "push", "--no-recurse-submodules", "origin", "bot/1-x"]).catch((e) => e);
   expect(err.message).toContain('o/api is "read"');
   expect(err.message).not.toContain("SECRET123");
+});
+
+test("F2: a write behind a launcher or an indirect git push is refused, even for a write repo", async () => {
+  for (const repo of ["o/api", "o/app"])
+    for (const c of [
+      `rtk gh pr comment 1 --repo ${repo} --body hi`,
+      `caffeinate -i gh pr comment 1 --repo ${repo} --body hi`,
+      `setsid gh pr comment 1 --repo ${repo} --body hi`,
+      `npx gh pr comment 1 --repo ${repo} --body hi`,
+      `find . -exec gh pr comment 1 --repo ${repo} --body hi ';'`,
+      ["find", ".", "-exec", "gh", "pr", "comment", "1", "--repo", repo, "--body", "hi", ";"],
+      `GH pr comment 1 --repo ${repo} --body hi`,
+    ])
+      expect(await allowed(c)).toBe(false);
+  for (const c of [
+    "rtk git push --no-recurse-submodules origin bot/1-x",
+    `git subtree push --prefix x ${API} bot/1-x`,
+    "git lfs push origin bot/1-x",
+    "git submodule foreach 'git push origin x'",
+    "git rebase --exec 'git push origin x' main",
+    "git rebase -x 'git push origin x' main",
+  ])
+    expect(await allowed(c)).toBe(false);
+  for (const c of [
+    "rtk gh pr view 1 --repo o/api",
+    "which gh",
+    "command -v gh",
+    ["echo", "gh is great"],
+    ["git", "commit", "-m", "run gh pr merge"],
+    ["gh", "pr", "comment", "1", "--repo", "o/app", "--body", "rtk gh pr merge 1 --repo o/api; git push"],
+  ])
+    expect(await allowed(c)).toBe(true);
+});
+
+test("F3: a push without --no-recurse-submodules is refused and the reason names the flag", async () => {
+  const runner = urls("git@github.com:o/app.git");
+  for (const c of ["git push -u origin bot/1-x", "git -C /code/app push origin bot/1-x"]) {
+    const v = await checkAccess(c, { table, runner });
+    expect(v.allow ? "" : v.reason).toContain("--no-recurse-submodules");
+  }
+  expect(
+    await allowed("git push --no-recurse-submodules --recurse-submodules=on-demand origin bot/1-x", runner),
+  ).toBe(false);
+});
+
+test("F4: a user is optional in the SSH short form, and :443 is fine over https", () => {
+  for (const s of [
+    "work:o/app.git",
+    "github.com:o/app.git",
+    "https://github.com:443/o/app.git",
+    "https://user:tok@github.com:443/o/app.git",
+  ])
+    expect(normalizeRepo(s)).toBe("o/app");
+  for (const s of [
+    "git://github.com/o/app.git",
+    "C:/o/app",
+    "c:o/app",
+    "C:\\o\\app",
+    "../o/app",
+    "./x:o/app",
+    "/srv/o/app",
+    "file:///o/app",
+    "gitlab.com:o/app.git",
+    "github.com:443/o/app.git",
+    "https://github.com:8443/o/app.git",
+    "https://evil.example/x@github.com/o/app",
+    "https://evil.example?x@github.com/o/app",
+    "https://evil.example#x@github.com/o/app",
+  ])
+    expect(normalizeRepo(s)).toBeUndefined();
+});
+
+test("F6: a refused push flag shows only its name", async () => {
+  for (const f of ["--push-option=TOKEN123", "-oTOKEN123", "--x=https://u:TOKEN123@h/x"]) {
+    const v = await checkAccess(["git", "push", f, "origin", "bot/1-x"], { table, runner: perRepo });
+    const reason = v.allow ? "ALLOWED" : v.reason;
+    expect(reason).toContain("is not accepted");
+    expect(reason).not.toContain("TOKEN");
+    expect(reason).not.toContain("=");
+  }
 });
