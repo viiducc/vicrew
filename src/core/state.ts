@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 export type Event = { ts: number; kind: string; ref?: string; detail?: string };
 
 export class Store {
-  private db: Database;
+  readonly db: Database;
 
   constructor(path: string | ":memory:") {
     this.db = new Database(path);

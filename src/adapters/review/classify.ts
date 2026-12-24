@@ -8,7 +8,8 @@ export const DEFAULT_PATTERNS: Patterns = {
   needsHuman: "NEEDS? (A )?HUMAN|HUMAN (TO )?(MERGE|REVIEW)|MANUAL|CẦN NGƯỜI",
 };
 
-const loginKey = (l: string) => l.toLowerCase().replace(/\[bot\]$/, "");
+/** A login for comparing: lower case, without the [bot] suffix. */
+export const loginKey = (l: string) => l.toLowerCase().replace(/\[bot\]$/, "");
 
 /** Keeps only comments whose author is one of `logins` (case and the [bot] suffix ignored). */
 export function trustedComments(comments: Comment[], logins: string[]): Comment[] {
