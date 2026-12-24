@@ -281,3 +281,18 @@ test("fewer false refusals: `.`, source, shells and -S only count where they run
   ])
     no(c, "unclear-command");
 });
+
+test("fix r1 R10: eval, source, builtin and shells are refused anywhere in a gh or git segment", () => {
+  for (const c of [
+    "builtin eval 'gh pr merge 3 --repo o/api'",
+    "echo 'gh pr merge 3 --repo o/api' | setsid bash",
+    "env -iS 'gh pr merge 3 --repo o/api'",
+    "git diff scripts/bash",
+    ". ./x.sh && gh pr merge 3",
+  ])
+    no(c, "unclear-command");
+  ok("git add . && git commit -S -m x");
+  ok("git diff -- .");
+  no("git --attr-source HEAD push origin main");
+  no("git --config-env x=y push origin main");
+});

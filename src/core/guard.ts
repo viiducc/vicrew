@@ -25,6 +25,57 @@ const READ_ONLY = new Set([
   "file",
 ]);
 
+const GIT_VALUE_GLOBALS = ["-C", "-c", "--git-dir", "--work-tree", "--namespace"];
+const GIT_JOINED_GLOBALS = ["--git-dir", "--work-tree", "--namespace"];
+const GIT_BOOL_GLOBALS = new Set([
+  "--no-pager",
+  "--paginate",
+  "-p",
+  "-P",
+  "--bare",
+  "--no-replace-objects",
+  "--literal-pathspecs",
+  "--glob-pathspecs",
+  "--noglob-pathspecs",
+  "--icase-pathspecs",
+  "--no-optional-locks",
+  "--no-lazy-fetch",
+  "--no-advice",
+  "--version",
+  "--help",
+  "-h",
+]);
+
+/**
+ * Where git's subcommand is in an argv, and the global options before it. `known` is false when an
+ * option is not on the known list: its value could hide the subcommand, so the caller must not trust `at`.
+ */
+export function gitSubcommand(argv: string[]): { at: number; globals: string[]; known: boolean } {
+  let i = 1;
+  let known = true;
+  while (i < argv.length && (argv[i] as string).startsWith("-")) {
+    const a = argv[i] as string;
+    if (GIT_VALUE_GLOBALS.includes(a)) i += 2;
+    else {
+      if (!GIT_BOOL_GLOBALS.has(a) && !GIT_JOINED_GLOBALS.some((n) => a.startsWith(`${n}=`))) known = false;
+      i++;
+    }
+  }
+  return { at: i, globals: argv.slice(1, i), known };
+}
+
+/** The argv of a command that is exactly one simple `gh ...` or `git ...` call; undefined for anything else. */
+export function directCommand(cmd: string | string[]): string[] | undefined {
+  let argv: string[];
+  if (Array.isArray(cmd)) argv = cmd;
+  else {
+    const segs = splitSegments(cmd);
+    if (segs.length !== 1) return undefined;
+    argv = tokenize((segs[0] as string).replace(TRAILING_REDIRECT, ""));
+  }
+  return argv[0] === "gh" || argv[0] === "git" ? argv : undefined;
+}
+
 /** Quote-aware split of a shell line into simple commands (on ; && || | newline). */
 function splitSegments(line: string): string[] {
   const segs: string[] = [];
@@ -145,14 +196,16 @@ function isUnclear(line: string): boolean {
     const toks = tokenize(body);
     const first = toks.find((t) => !isEnvAssign(t));
     if (first !== undefined && KEYWORDS.has(first)) return true;
-    // `.`, source and a shell count in command position (or behind a wrapper); -S only for env
+    // `.` counts only in command position (or behind a wrapper); -S only when the segment runs env
     const at = toks.findIndex((t) => !isEnvAssign(t));
     const head = at >= 0 ? baseName(toks[at]) : "";
     const cmdToks = at < 0 ? [] : WRAPPERS.has(head) ? toks.slice(at) : [toks[at] as string];
-    if (cmdToks.some((t) => ["eval", "source", "."].includes(baseName(t)))) return true;
-    if (cmdToks.some((t) => baseName(t) === "env") && toks.some((t) => t === "-S")) return true;
+    if (cmdToks.some((t) => baseName(t) === ".")) return true;
+    if (toks.some((t) => ["eval", "source", "builtin"].includes(baseName(t)))) return true;
+    if (cmdToks.some((t) => baseName(t) === "env") && toks.some((t) => /^-[A-Za-z]*S[A-Za-z]*$/.test(t)))
+      return true;
     if (toks.some((t) => t.startsWith("--split-string"))) return true;
-    const runsShell = cmdToks.some((t) => SHELLS.has(baseName(t)));
+    const runsShell = toks.some((t) => SHELLS.has(baseName(t)));
     if (runsShell && !toks.some((t) => /^-[A-Za-z]*c[A-Za-z]*$/.test(t))) return true;
   }
   return false;
@@ -415,11 +468,9 @@ function checkSimple(argv: string[], o: GuardOpts): Verdict {
   if (deployish) return deny("no-deploy", "deploying and publishing is done by the owner only");
 
   if (bin === "git") {
-    // skip git's global options to find the real subcommand
-    let i = 1;
-    while (i < argv.length && (argv[i] as string).startsWith("-"))
-      i += ["-C", "-c", "--git-dir", "--work-tree", "--namespace"].includes(argv[i] as string) ? 2 : 1;
-    if (argv[i] === "push") return checkPush(argv.slice(i + 1), o);
+    const g = gitSubcommand(argv);
+    if (!g.known) return deny("unclear-command", "a git global option here cannot be judged");
+    if (argv[g.at] === "push") return checkPush(argv.slice(g.at + 1), o);
   }
   if (bin === "gh") return checkGh(argv.slice(1), o);
   return ALLOW;

@@ -1,5 +1,5 @@
 import type { Runner } from "../util/exec";
-import { parseGhApi, simpleCommands } from "./guard";
+import { directCommand, gitSubcommand, parseGhApi, simpleCommands } from "./guard";
 
 export type AccessLevel = "read" | "comment" | "write";
 export type AccessTable = Record<string, AccessLevel>;
@@ -180,8 +180,20 @@ export class AccessDenied extends Error {
 }
 
 const refuse = (reason: string): AccessVerdict => ({ allow: false, rule: "repo-access", reason });
-const GIT_GLOBAL_VALUE = ["-C", "-c", "--git-dir", "--work-tree", "--namespace"];
-const PUSH_VALUE_FLAGS = ["-o", "--push-option", "--receive-pack", "--exec"];
+const PUSH_FLAGS = new Set([
+  "-u",
+  "--set-upstream",
+  "-f",
+  "--force",
+  "--force-with-lease",
+  "-q",
+  "--quiet",
+  "-v",
+  "--verbose",
+  "--porcelain",
+  "--no-verify",
+]);
+const REMOTE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 
 /** Judges every named repo against the table for the level a command needs. */
 function judge(table: AccessTable, repos: string[], need: AccessLevel): AccessVerdict | undefined {
@@ -192,37 +204,33 @@ function judge(table: AccessTable, repos: string[], need: AccessLevel): AccessVe
   return undefined;
 }
 
+/** The one accepted push: `git [-C dir]... push [known flags] <remote-name> [refspec...]`. Reasons never hold a URL. */
 async function checkPush(
-  argv: string[],
+  globals: string[],
+  args: string[],
   o: { table: AccessTable; runner: Runner; cwd?: string },
-): Promise<AccessVerdict | undefined> {
-  let i = 1;
-  while (i < argv.length && (argv[i] as string).startsWith("-"))
-    i += GIT_GLOBAL_VALUE.includes(argv[i] as string) ? 2 : 1;
-  if (argv[i] !== "push") return undefined;
-  const globals = argv.slice(1, i);
-  const args = argv.slice(i + 1);
+): Promise<AccessVerdict> {
+  for (let i = 0; i < globals.length; i += 2)
+    if (globals[i] !== "-C") return refuse("git push may only use the -C global option");
   const positional: string[] = [];
-  for (let j = 0; j < args.length; j++) {
-    const a = args[j] as string;
-    if (a === "--repo" || a.startsWith("--repo=")) return refuse("git push --repo cannot be judged");
-    if (PUSH_VALUE_FLAGS.includes(a)) j++;
-    else if (!a.startsWith("-")) positional.push(a);
+  for (const a of args) {
+    if (a.startsWith("-")) {
+      if (!PUSH_FLAGS.has(a)) return refuse(`git push flag "${a.slice(0, 20)}" is not accepted`);
+    } else positional.push(a);
   }
   const remote = positional[0];
-  if (!remote) return refuse("git push without a named remote cannot be judged");
-  let urls = [remote];
-  if (!/[:/]/.test(remote)) {
-    const r = await o.runner(["git", ...globals, "remote", "get-url", "--push", "--all", remote], {
-      cwd: o.cwd,
-    });
-    urls = r.stdout.split("\n").filter((u) => u.trim());
-    if (r.code !== 0 || urls.length === 0) return refuse(`the push URL of "${remote}" cannot be resolved`);
-  }
+  if (!remote || !REMOTE_NAME.test(remote))
+    return refuse("git push must name a configured remote, not a URL or path");
+  const r = await o.runner(["git", ...globals, "remote", "get-url", "--push", "--all", remote], {
+    cwd: o.cwd,
+  });
+  const urls = r.stdout.split("\n").filter((u) => u.trim());
+  if (r.code !== 0 || urls.length === 0)
+    return refuse(`the push URL of remote "${remote}" cannot be resolved`);
   const repos: string[] = [];
   for (const u of urls) {
     const repo = normalizeRepo(u);
-    if (!repo) return refuse(`${u.trim()} is not a GitHub repo this crew can judge`);
+    if (!repo) return refuse(`remote "${remote}" does not push to a GitHub repo this crew can judge`);
     repos.push(repo);
   }
   return judge(o.table, repos, "write") ?? { allow: true };
@@ -235,18 +243,27 @@ export async function checkAccess(
 ): Promise<AccessVerdict> {
   const cmds = simpleCommands(cmd);
   if (!cmds) return refuse("this command line cannot be judged plainly; run one plain command at a time");
+  const direct = directCommand(cmd);
+  const notDirect = refuse("a GitHub write must be run directly, as one plain gh or git command");
   for (const argv of cmds) {
     const bin = (argv[0] ?? "").split("/").pop();
     if (bin === "gh") {
       const { level, repos } = ghNeed(argv);
       if (level === "read") continue;
-      if (repos.length === 0)
-        return refuse(`gh ${argv[1] ?? ""} ${argv[2] ?? ""} does not name its repo (use --repo)`);
+      if (!direct) return notDirect;
+      if (repos.length === 0) return refuse("a gh write must name its repo with --repo");
       const v = judge(o.table, repos, level);
       if (v) return v;
     } else if (bin === "git") {
-      const v = await checkPush(argv, o);
-      if (v && !v.allow) return v;
+      const g = gitSubcommand(argv);
+      if (!g.known) return refuse("a git global option here cannot be judged");
+      if (g.globals.some((x) => /^alias\./i.test(x))) return refuse("git aliases cannot be judged");
+      const sub = argv[g.at];
+      if (sub === "send-pack") return refuse("git send-pack is not accepted");
+      if (sub !== "push") continue;
+      if (!direct) return notDirect;
+      const v = await checkPush(g.globals, argv.slice(g.at + 1), o);
+      if (!v.allow) return v;
     }
   }
   return { allow: true };

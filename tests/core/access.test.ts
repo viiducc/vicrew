@@ -221,3 +221,99 @@ test("withAccess never runs a refused command, reports it, and passes options th
   expect(denied).toEqual(["repo-access"]);
   expect((await run(["bun", "test"], { cwd: "/wt" })).stdout).toBe("/wt");
 });
+
+// ---- fix round 1: rulings R7-R10 ----
+const perRepo: Runner = async (cmd) => {
+  if (!cmd.includes("get-url")) return { code: 0, stdout: "", stderr: "" };
+  const dir = cmd[cmd.indexOf("-C") + 1];
+  return {
+    code: 0,
+    stdout: dir === "/api" ? "git@github.com:o/api.git\n" : "git@github.com:o/app.git\n",
+    stderr: "",
+  };
+};
+const API = "https://github.com/o/api.git";
+
+test("r1 R7: a write is accepted only as a direct gh or git command", async () => {
+  for (const c of [
+    "cd /api && git push origin bot/1-x",
+    "GIT_DIR=/api/.git git push origin bot/1-x",
+    "env GIT_DIR=/api/.git git push origin bot/1-x",
+    ["env", "GIT_DIR=/api/.git", "git", "push", "origin", "bot/1-x"],
+    "env -C /api git push origin bot/1-x",
+    `git remote set-url --push origin ${API} && git push origin bot/1-x`,
+    "GH_HOST=x gh pr comment 1 --repo o/app --body y",
+    "echo '--repo o/api' | xargs gh pr merge 3 --repo o/app",
+    "sudo -u me gh pr merge 3 --repo o/app",
+  ])
+    expect(await allowed(c)).toBe(false);
+  for (const c of [
+    "git push -u origin bot/1-x",
+    "git -C /code/app push origin bot/1-x",
+    ["git", "push", "-u", "origin", "bot/1-x"],
+    ["git", "-C", "/code/app", "push", "origin", "bot/1-x"],
+    "cd /api && git status",
+    "bun test && gh pr view 1 --repo o/api",
+    "env CI=1 bun test",
+  ])
+    expect(await allowed(c)).toBe(true);
+});
+
+test("r1 R8: a push has one strict shape", async () => {
+  for (const c of [
+    "git push o/app bot/1-x",
+    `git -c url.${API}.pushInsteadOf=https://github.com/o/app.git push https://github.com/o/app.git bot/1-x`,
+    "git push https://github.com/o/app.git bot/1-x",
+    `git push -fo origin ${API} bot/1-x`,
+    `git push --push-opt origin ${API} bot/1-x`,
+    `git push --receive-pac origin ${API} bot/1-x`,
+    "git --config-env remote.origin.pushurl=X push origin bot/1-x",
+    `git --attr-source HEAD push ${API} bot/1-x`,
+    `git -c alias.p=push p ${API} bot/1-x`,
+    `git send-pack ${API} bot/1-x`,
+    "git push --recurse-submodules=on-demand origin bot/1-x",
+    "git --git-dir=/api/.git push origin bot/1-x",
+  ])
+    expect(await allowed(c, perRepo)).toBe(false);
+  expect(await allowed("git -C /api push origin bot/1-x", perRepo)).toBe(false);
+  expect(await allowed("git -C /code/app push origin bot/1-x", perRepo)).toBe(true);
+  expect(await allowed("git push origin bot/1-x", urls("git@github.com:o/tickets.git"))).toBe(false); // comment repo
+  const bad: Runner = async () => ({ code: 1, stdout: "git@github.com:o/app.git\n", stderr: "" });
+  expect(await allowed("git push origin bot/1-x", bad)).toBe(false);
+});
+
+test("r1 R9: reasons never contain a URL or a credential", async () => {
+  for (const u of [
+    "https://x-access-token:SECRET123@github.com/o/api.git",
+    "https://x-access-token:SECRET123@gitlab.com/o/api.git",
+    "git@github.com:o/api.git",
+  ]) {
+    const denied: string[] = [];
+    const run = withAccess(async () => ({ code: 0, stdout: `${u}\n`, stderr: "" }), {
+      table,
+      onDenied: (_c, v) => denied.push(v.reason),
+    });
+    const err = await run(["git", "push", "origin", "bot/1-x"]).catch((e) => e);
+    expect(err).toBeInstanceOf(AccessDenied);
+    for (const text of [err.message, ...denied]) {
+      expect(text).not.toContain("SECRET123");
+      expect(text).not.toContain("x-access-token");
+      expect(text).not.toContain("://");
+      expect(text).not.toContain("@");
+    }
+  }
+});
+
+test("r1: unjudgeable lines are refused and withAccess passes cwd to the push check", async () => {
+  expect(await allowed("echo $(gh pr merge 3 --repo o/app)")).toBe(false);
+  const seen: (string | undefined)[] = [];
+  const run = withAccess(
+    async (cmd, o) => {
+      seen.push(o?.cwd);
+      return { code: 0, stdout: cmd.includes("get-url") ? "git@github.com:o/app.git\n" : "", stderr: "" };
+    },
+    { table },
+  );
+  await run(["git", "push", "origin", "bot/1-x"], { cwd: "/wt" });
+  expect(seen).toEqual(["/wt", "/wt"]);
+});
