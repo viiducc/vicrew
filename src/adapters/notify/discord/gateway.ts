@@ -1,3 +1,5 @@
+import { ChatRefused } from "../refused";
+
 export type SocketLike = {
   send(s: string): void;
   close(code?: number): void;
@@ -19,7 +21,7 @@ const FATAL = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
 const SESSION_LOST = new Set([1000, 1001, 4007, 4009]);
 
 /** Discord told us not to connect again: trying later would not help. */
-export class GatewayRefused extends Error {}
+export class GatewayRefused extends ChatRefused {}
 
 /** Stays connected until the signal aborts. Throws only when Discord says not to reconnect. */
 export async function runGateway(

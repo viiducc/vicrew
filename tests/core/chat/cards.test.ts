@@ -164,3 +164,12 @@ test("a number keeps its action after another one was used", () => {
   ]);
   expect(c.code).toBe("A1");
 });
+
+test("a card with nothing but Ignore left has no code to show", () => {
+  const { cards, make } = rig();
+  const { card, actions } = make();
+  for (const i of [0, 1]) cards.finish(actions[i]?.id as string, "done");
+  const c = renderCard(card, cards.actions(card.id), "en");
+  expect(c.code).toBeUndefined();
+  expect(c.buttons.map((b) => b.label)).toEqual(["Ignore"]);
+});

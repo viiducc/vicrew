@@ -112,3 +112,39 @@ test("a card is sent as its text and link: Zalo has no buttons", async () => {
   await n.sendCard({ text: "a", url: "https://x/1", buttons: [{ id: "i", label: "Fix", n: 1 }] });
   expect(bodies.map((b) => b.text)).toEqual(["a\n\nhttps://x/1"]);
 });
+
+test("a card ends with its numbers and code; without a code it looks as before", async () => {
+  const bodies: { text: string }[] = [];
+  const fake = (async (_: string, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify({ ok: true, result: { message_id: `m${bodies.length}` } }));
+  }) as unknown as typeof fetch;
+  const buttons = [
+    { id: "x", label: "Take it", n: 1 },
+    { id: "y", label: "Reply", n: 2 },
+    { id: "z", label: "Ignore", n: 3 },
+  ];
+  const card = { text: "a", url: "https://x/1", code: "A7", buttons };
+  const en = new ZaloNotifier({ token: "t", chatId: "1", lang: "en", fetch: fake });
+  expect(await en.sendCard(card)).toEqual({ ok: true, messageRef: "m1" });
+  await new ZaloNotifier({ token: "t", chatId: "1", fetch: fake }).sendCard(card);
+  await en.sendCard({ ...card, code: undefined });
+  await en.sendCard({ ...card, buttons: [] });
+  expect(bodies.map((b) => b.text)).toEqual([
+    "a\n\nhttps://x/1\n\nReply: 1 Take it · 2 Reply · 3 Ignore  (#A7)",
+    "a\n\nhttps://x/1\n\nTrả lời: 1 Take it · 2 Reply · 3 Ignore  (#A7)",
+    "a\n\nhttps://x/1",
+    "a\n\nhttps://x/1",
+  ]);
+  expect(await en.sendCard({ ...card, text: "b".repeat(2500) })).toMatchObject({ messageRef: "m7" }); // the last part
+});
+
+test("typing never fails loudly", async () => {
+  const calls: string[] = [];
+  const fake = (async (u: string, init: RequestInit) => {
+    calls.push(`${u.split("/").at(-1)} ${init.body}`);
+    throw new Error("offline");
+  }) as unknown as typeof fetch;
+  await new ZaloNotifier({ token: "t", chatId: "1", fetch: fake }).typing();
+  expect(calls).toEqual(['sendChatAction {"chat_id":"1","action":"typing"}']);
+});

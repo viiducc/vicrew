@@ -11,6 +11,7 @@ import { GithubVcs } from "../adapters/vcs/github";
 import type { Vcs } from "../adapters/vcs/types";
 import { bunRunner, type Runner } from "../util/exec";
 import type { Profile } from "./config";
+import type { Lang } from "./format";
 import { Store } from "./state";
 
 export type Composed = {
@@ -22,7 +23,9 @@ export type Composed = {
   store: Store;
 };
 
-function makeChannel(name: ChannelName, secrets: Record<string, string>): Channel {
+const SEEN = "chat:zalo:seen";
+
+function makeChannel(name: ChannelName, secrets: Record<string, string>, lang: Lang, store: Store): Channel {
   if (name === "discord")
     return new DiscordChannel({
       rest: new DiscordRest({ token: secrets.DISCORD_BOT_TOKEN ?? "" }),
@@ -30,7 +33,16 @@ function makeChannel(name: ChannelName, secrets: Record<string, string>): Channe
       ownerId: secrets.DISCORD_OWNER_ID ?? "",
       log: (m) => console.log(m),
     });
-  return new ZaloNotifier({ token: secrets.ZALO_BOT_TOKEN ?? "", chatId: secrets.ZALO_CHAT_ID ?? "" });
+  return new ZaloNotifier({
+    token: secrets.ZALO_BOT_TOKEN ?? "",
+    chatId: secrets.ZALO_CHAT_ID ?? "",
+    lang,
+    log: (m) => console.log(m),
+    seen: {
+      get: () => JSON.parse(store.getKv(SEEN) || "[]") as string[],
+      set: (ids) => store.setKv(SEEN, JSON.stringify(ids)),
+    },
+  });
 }
 
 export function compose(
@@ -40,7 +52,7 @@ export function compose(
   runner: Runner = bunRunner,
 ): Composed {
   const store = new Store(join(dir, "state.db"));
-  const channels = profile.notify.channels.map((n) => makeChannel(n, secrets));
+  const channels = profile.notify.channels.map((n) => makeChannel(n, secrets, profile.language, store));
   const guarded = channels.map((c) => ({
     name: c.name,
     to: new GuardedNotifier(c, store, {

@@ -8,13 +8,22 @@ export type ChannelName = "zalo" | "discord";
 /** `n` is its place among all actions of the card, so it stays the same when another one is used up. */
 export type CardButton = { id: string; label: string; n: number };
 /** `foot` stands below the text and is never cut: what came of a button, or how much will be posted. */
+/** `code` names the card where actions are picked by number. Without one there is nothing worth picking. */
 export type Card = { text: string; foot?: string; url?: string; code?: string; buttons: CardButton[] };
 
 /** `messageRef` is the message the input came with: the card for a tap, the owner's own message for text. */
 export type ChatInput =
   | { kind: "button"; actionId: string; messageRef: string }
   | { kind: "form"; actionId: string; messageRef: string; text: string }
-  | { kind: "text"; text: string; messageRef: string; repliedTo?: string; repliedText?: string };
+  | {
+      kind: "text";
+      text: string;
+      messageRef: string;
+      repliedTo?: string;
+      repliedText?: string;
+      /** When the owner sent it, where the chat may hand it over late. */
+      at?: number;
+    };
 
 export type ChatHandlers = {
   /** The text box to open for this button, or undefined when it needs none. Must not wait for anything. */

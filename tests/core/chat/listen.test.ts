@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { GatewayRefused } from "../../../src/adapters/notify/discord/gateway";
+import { ChatRefused } from "../../../src/adapters/notify/refused";
 import { keepListening } from "../../../src/core/chat/listen";
 
 test("a chat that breaks is started again, waiting longer; one that refuses us is left alone", async () => {
@@ -27,4 +28,14 @@ test("a chat that breaks is started again, waiting longer; one that refuses us i
   );
   expect(m).toBe(1);
   expect(logs.at(-1)).toContain("refused the bot token");
+  let z = 0;
+  await keepListening(
+    "zalo",
+    async () => {
+      z++;
+      throw new ChatRefused("no");
+    },
+    { signal: new AbortController().signal, sleep: async () => {}, log: () => {} },
+  );
+  expect(z).toBe(1);
 });

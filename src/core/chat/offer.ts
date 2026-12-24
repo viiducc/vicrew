@@ -56,11 +56,12 @@ export function offerActions(events: InboxEvent[], p: Profile, job: Job | undefi
 /** A card as it stands now: what is still open as buttons, what came of the rest as text. */
 export function renderCard(card: StoredCard, actions: StoredAction[], lang: Lang): Card {
   const foot = [card.foot, ...actions.map((a) => a.result)].filter(Boolean).join("\n\n");
+  const picks = actions.some((a) => a.state === "open" && a.kind !== "ignore");
   return {
     text: card.text,
     ...(foot ? { foot } : {}),
     ...(card.url ? { url: card.url } : {}),
-    ...(card.code ? { code: card.code } : {}),
+    ...(card.code && picks ? { code: card.code } : {}),
     buttons: actions
       .map((a, i) => ({ id: a.id, label: LABELS[a.kind][lang], n: i + 1, state: a.state }))
       .filter((b) => b.state === "open")

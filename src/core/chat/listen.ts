@@ -1,4 +1,4 @@
-import { GatewayRefused } from "../../adapters/notify/discord/gateway";
+import { ChatRefused } from "../../adapters/notify/refused";
 import { type ChatDeps, formFor, recoverActions, runAction } from "./actions";
 
 const WAIT_MS = [5 * 60_000, 15 * 60_000];
@@ -14,7 +14,7 @@ export async function keepListening(
       return await run();
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
-      if (e instanceof GatewayRefused) return o.log(`${name}: not listening any more: ${why}`);
+      if (e instanceof ChatRefused) return o.log(`${name}: not listening any more: ${why}`);
       o.log(`${name}: stopped listening, starting again later: ${why}`);
       await o.sleep(WAIT_MS[Math.min(n, WAIT_MS.length - 1)] as number);
     }
