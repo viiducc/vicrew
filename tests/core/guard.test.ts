@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { checkCommand } from "../../src/core/guard";
+import { checkCommand, parseGhApi, simpleCommands } from "../../src/core/guard";
 
 const o = { integrationBranch: "develop", claimLabel: "crew-doing", doneLabel: "done" };
 const ok = (c: string | string[]) => expect(checkCommand(c, o).allow).toBe(true);
@@ -93,4 +93,38 @@ test("global git options and wrapper commands cannot smuggle a denied command pa
   no("command git push origin master", "protected-branch");
   ok("git -C /repo push origin bot/t-1");
   ok("git -C /repo status");
+});
+
+test("attached flags and wrapper arguments cannot hide a write", () => {
+  no("gh api -XPUT repos/o/r/pulls/12/merge", "no-merge");
+  no("gh api -XDELETE repos/o/r/git/refs/heads/x", "gh-write");
+  no("gh api repos/o/r/labels -fname=x", "gh-write");
+  no("gh api repos/o/r/labels --field=name=x", "gh-write");
+  no("timeout 5 git push origin develop", "protected-branch");
+  no("sudo -u me gh pr merge 3", "no-merge");
+});
+
+test("simpleCommands returns the innermost commands", () => {
+  expect(simpleCommands("bash -c 'bun test && gh pr comment 1'")).toEqual([
+    ["bun", "test"],
+    ["gh", "pr", "comment", "1"],
+  ]);
+  expect(simpleCommands(["sh", "-c", "a; b c"])).toEqual([["a"], ["b", "c"]]);
+  expect(simpleCommands("env FOO=1 timeout 5 git status | wc -l")).toEqual([
+    ["git", "status"],
+    ["wc", "-l"],
+  ]);
+  expect(simpleCommands("nohup sleep 5")).toEqual([["sleep", "5"]]);
+  expect(simpleCommands("bash -lc 'bash -c \"gh pr view 1\"'")).toEqual([["gh", "pr", "view", "1"]]);
+});
+
+test("parseGhApi reads method, path and body flags in every form", () => {
+  expect(parseGhApi(["-XPUT", "/repos/o/r/x?per_page=1"])).toEqual({ method: "PUT", path: "repos/o/r/x" });
+  expect(parseGhApi(["--method=delete", "repos/o/r"])).toEqual({ method: "DELETE", path: "repos/o/r" });
+  expect(parseGhApi(["https://api.github.com/repos/o/r", "-fa=b"])).toEqual({
+    method: "POST",
+    path: "repos/o/r",
+  });
+  expect(parseGhApi(["repos/o/r", "--input", "x.json"]).method).toBe("POST");
+  expect(parseGhApi(["repos/o/r", "-H", "Accept: x"]).method).toBe("GET");
 });

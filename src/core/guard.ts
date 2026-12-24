@@ -98,22 +98,42 @@ const GH_VALUE_FLAGS = new Set([
   "--hostname",
   "--cache",
 ]);
+const GH_BODY_FLAGS = new Set(["-f", "-F", "--field", "--raw-field", "--input"]);
 
-function checkGhApi(args: string[]): Verdict {
+/** Method and path of a `gh api` call; `args` follow `gh api`. Handles separate, `=` and attached short flags. */
+export function parseGhApi(args: string[]): { method: string; path: string } {
   let method = "";
   let path = "";
   let hasBody = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i] as string;
-    if (a === "-X" || a === "--method") method = (args[++i] ?? "").toUpperCase();
-    else if (a.startsWith("--method=")) method = a.slice(9).toUpperCase();
-    else if (["-f", "-F", "--field", "--raw-field", "--input"].includes(a)) {
-      hasBody = true;
-      i++;
-    } else if (GH_VALUE_FLAGS.has(a)) i++;
-    else if (!a.startsWith("-") && !path) path = a.replace(/^\//, "");
+    let name = a;
+    let val: string | undefined;
+    if (a.startsWith("--")) {
+      const eq = a.indexOf("=");
+      if (eq > 0) {
+        name = a.slice(0, eq);
+        val = a.slice(eq + 1);
+      }
+    } else if (a.startsWith("-") && a.length > 2 && GH_VALUE_FLAGS.has(a.slice(0, 2))) {
+      name = a.slice(0, 2);
+      val = a.slice(2);
+    }
+    if (GH_VALUE_FLAGS.has(name)) {
+      if (val === undefined) val = args[++i] ?? "";
+      if (name === "-X" || name === "--method") method = val.toUpperCase();
+      else if (GH_BODY_FLAGS.has(name)) hasBody = true;
+    } else if (!a.startsWith("-") && !path) path = a;
   }
-  const m = method || (hasBody ? "POST" : "GET");
+  path = path
+    .replace(/^https:\/\/api\.github\.com\//, "")
+    .replace(/^\//, "")
+    .replace(/[?#].*$/, "");
+  return { method: method || (hasBody ? "POST" : "GET"), path };
+}
+
+function checkGhApi(args: string[]): Verdict {
+  const { method: m, path } = parseGhApi(args);
   if (/\/merge$/.test(path) && m !== "GET") return deny("no-merge", "merging is done by the owner only");
   if (m === "GET") return ALLOW;
   if (m === "POST" && /^repos\/[^/]+\/[^/]+\/(issues|pulls)\/\d+\/comments$/.test(path)) return ALLOW;
@@ -169,23 +189,69 @@ function checkGh(args: string[], o: GuardOpts): Verdict {
   return deny("gh-write", `gh ${grp} ${sub} is not allowed`);
 }
 
-function checkSimple(argv: string[], o: GuardOpts): Verdict {
+const WRAPPERS = new Set(["env", "nohup", "time", "nice", "command", "exec", "xargs", "sudo", "timeout"]);
+const SHELLS = new Set(["sh", "bash", "zsh"]);
+const KNOWN_PROGRAMS = new Set([
+  "git",
+  "gh",
+  "eas",
+  "vercel",
+  "terraform",
+  "kubectl",
+  "npm",
+  "pnpm",
+  "yarn",
+  "bun",
+  "firebase",
+  "fastlane",
+  "serverless",
+  "sls",
+]);
+const baseName = (t: string | undefined) => (t ?? "").split("/").pop() ?? "";
+const isEnvAssign = (t: string) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(t);
+
+/** Innermost simple commands of one argv: wrappers and `sh -c` are removed. */
+function unwrap(argv: string[]): string[][] {
+  const bin = baseName(argv[0]);
+  if (SHELLS.has(bin)) {
+    const ci = argv.findIndex((t, i) => i > 0 && /^-[A-Za-z]*c[A-Za-z]*$/.test(t));
+    if (ci > 0) return simpleCommands(argv[ci + 1] ?? "");
+  }
+  if (WRAPPERS.has(bin)) {
+    const rest = argv.slice(1);
+    const k = rest.findIndex((t) => {
+      const b = baseName(t);
+      return WRAPPERS.has(b) || SHELLS.has(b) || KNOWN_PROGRAMS.has(b);
+    });
+    const inner = k >= 0 ? rest.slice(k) : rest.filter((t) => !isEnvAssign(t));
+    if (inner.length) return unwrap(inner);
+  }
+  return [argv];
+}
+
+/** Splits a shell line (or argv) into simple commands, seeing through wrappers and `sh -c`. */
+export function simpleCommands(cmd: string | string[]): string[][] {
+  const segments = Array.isArray(cmd) ? [cmd] : splitSegments(cmd).map(tokenize);
+  return segments.flatMap((argv) => (argv.length ? unwrap(argv) : []));
+}
+
+function checkRules(argv: string[], o: GuardOpts): Verdict {
   const joined = argv.join(" ");
   for (const re of o.extraDeny ?? [])
     if (new RegExp(re).test(joined)) return deny("profile-rule", `blocked by profile rule /${re}/`);
-  const bin = (argv[0] ?? "").split("/").pop() ?? "";
-  const sub = argv[1] ?? "";
-
-  if (["sh", "bash", "zsh"].includes(bin) && argv.includes("-c")) {
-    const inner = argv[argv.indexOf("-c") + 1] ?? "";
-    return checkCommand(inner, o);
-  }
+  const bin = baseName(argv[0]);
   if (
     argv.some((t) => /\.claude\/CLAUDE\.md$/.test(t)) &&
     (!READ_ONLY.has(bin) || argv.some((t) => t === ">" || t === ">>"))
   ) {
     return deny("global-config", "the owner's global CLAUDE.md is never edited by the crew");
   }
+  return ALLOW;
+}
+
+function checkSimple(argv: string[], o: GuardOpts): Verdict {
+  const bin = baseName(argv[0]);
+  const sub = argv[1] ?? "";
   const deployish =
     (bin === "eas" && ["submit", "update"].includes(sub)) ||
     (bin === "vercel" && argv.includes("--prod")) ||
@@ -196,16 +262,6 @@ function checkSimple(argv: string[], o: GuardOpts): Verdict {
     (bin === "fastlane" && ["release", "pilot", "deliver", "supply"].includes(sub));
   if (deployish) return deny("no-deploy", "deploying and publishing is done by the owner only");
 
-  const WRAPPERS = new Set(["env", "nohup", "time", "nice", "command", "exec", "xargs", "sudo", "timeout"]);
-  if (WRAPPERS.has(bin)) {
-    const rest = argv
-      .slice(1)
-      .filter(
-        (t, i, all) =>
-          !(t.includes("=") && !t.startsWith("-") && i < all.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(t)),
-      );
-    if (rest.length) return checkSimple(rest, o);
-  }
   if (bin === "git") {
     // skip git's global options to find the real subcommand
     let i = 1;
@@ -221,8 +277,15 @@ function checkSimple(argv: string[], o: GuardOpts): Verdict {
 export function checkCommand(cmd: string | string[], o: GuardOpts): Verdict {
   const segments = Array.isArray(cmd) ? [cmd] : splitSegments(cmd).map(tokenize);
   for (const argv of segments) {
-    const v = checkSimple(argv, o);
-    if (!v.allow) return v;
+    // profile and global-config rules see the original arguments, then every innermost command
+    const r = checkRules(argv, o);
+    if (!r.allow) return r;
+    for (const inner of unwrap(argv)) {
+      const v = checkRules(inner, o);
+      if (!v.allow) return v;
+      const w = checkSimple(inner, o);
+      if (!w.allow) return w;
+    }
   }
   return ALLOW;
 }
