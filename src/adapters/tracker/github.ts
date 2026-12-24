@@ -1,5 +1,5 @@
 import type { Runner } from "../../util/exec";
-import type { Item, Tracker } from "./types";
+import type { Item, Ticket, TicketSource, Tracker } from "./types";
 
 export class AdapterUnavailable extends Error {
   constructor(what: string, detail: string) {
@@ -27,7 +27,7 @@ export async function ghJson<T>(run: Runner, what: string, args: string[]): Prom
   }
 }
 
-export class GithubTracker implements Tracker {
+export class GithubTracker implements Tracker, TicketSource {
   constructor(
     private run: Runner,
     private o: { repo: string; claimLabel?: string; doneLabel?: string },
@@ -59,6 +59,25 @@ export class GithubTracker implements Tracker {
       "300",
     ]);
     return rows.map((r) => this.map(r));
+  }
+
+  async get(n: number): Promise<Ticket | undefined> {
+    try {
+      const i = await ghJson<GhIssue & { body: string; state: string }>(this.run, "tracker", [
+        "issue",
+        "view",
+        String(n),
+        "--repo",
+        this.o.repo,
+        "--json",
+        "number,title,url,labels,updatedAt,closedAt,body,state",
+      ]);
+      return { ...this.map(i), body: i.body, open: i.state === "OPEN" };
+    } catch (e) {
+      if (e instanceof Error && /could not resolve to an? (issue|pullrequest)/i.test(e.message))
+        return undefined;
+      throw e;
+    }
   }
 
   listOpen(): Promise<Item[]> {

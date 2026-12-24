@@ -6,6 +6,7 @@ import { GithubPrSource, type PrSource } from "../../src/adapters/vcs/prs";
 import type { AgentState, Visual } from "../../src/adapters/visual/types";
 import { ProfileSchema } from "../../src/core/config";
 import { GuardDenied } from "../../src/core/guard";
+import { fixRequest, requestFix, requestTake, takeRequests } from "../../src/core/requests";
 import { Store } from "../../src/core/state";
 import { guardedRunner, type PrInfo, runWorkTick, type Worker } from "../../src/core/work";
 import type { Runner } from "../../src/util/exec";
@@ -45,6 +46,9 @@ function rig(
     failPush?: boolean;
     prCreateError?: string;
     pushError?: string;
+    tickets?: Record<number, Item & { body: string; open: boolean }>;
+    ticketsDown?: boolean;
+    verdictProfile?: typeof profile;
   } = {},
 ) {
   const store = new Store(":memory:");
@@ -53,7 +57,13 @@ function rig(
   const sent: string[] = [];
   const logs: string[] = [];
   const states: string[] = [];
-  const calls = { listOpen: 0, implement: 0, feedback: [] as (string | undefined)[], signals: 0 };
+  const calls = {
+    listOpen: 0,
+    implement: 0,
+    feedback: [] as (string | undefined)[],
+    bodies: [] as (string | undefined)[],
+    signals: 0,
+  };
   const runner: Runner = async (cmd) => {
     cmds.push(cmd.join(" "));
     cmdsRaw.push(cmd);
@@ -73,18 +83,28 @@ function rig(
   const visual: Visual = { setState: (r: string, s: AgentState) => void states.push(`${r}:${s}`) };
   const worker: Worker = {
     implement: async (j) => (
-      calls.implement++, calls.feedback.push(j.feedback), { ok: true, summary: "did it", evidence: "ev" }
+      calls.implement++,
+      calls.bodies.push(j.body),
+      calls.feedback.push(j.feedback),
+      { ok: true, summary: "did it", evidence: "ev" }
     ),
   };
   const knowledge: { notes: unknown[] } = { notes: [] };
   const deps = {
-    profile,
+    profile: o.verdictProfile ?? profile,
     store,
     runner,
     notifier,
     visual,
     worker,
-    tracker: { listOpen: async () => (calls.listOpen++, o.items ?? []), listClosedSince: async () => [] },
+    tracker: {
+      listOpen: async () => (calls.listOpen++, o.items ?? []),
+      listClosedSince: async () => [],
+      get: async (n: number) => {
+        if (o.ticketsDown) throw new Error("gh offline");
+        return o.tickets?.[n];
+      },
+    },
     prs: o.prsOverride ?? {
       find: async () => o.pr,
       comments: async () => o.comments ?? [],
@@ -641,4 +661,146 @@ test("a push cut off by its timeout, which says nothing, is tried again too", as
   const r = rig({ items: [item(51)], pushError: " " });
   await expect(runWorkTick(r.deps)).rejects.toThrow("push failed");
   expect(r.store.getKv("work:job")).toBeTruthy();
+});
+
+const ticket = (n: number, over: Partial<Item & { body: string; open: boolean }> = {}) => ({
+  ...item(n, []),
+  body: "",
+  open: true,
+  ...over,
+});
+const labelled = ProfileSchema.parse({ ...profile, work: { ...profile.work, onlyLabel: "crew-ok" } });
+const jobOf = (store: Store) => JSON.parse(store.getKv("work:job") || "{}") as { id?: string };
+
+test("a taken ticket goes first: without its label, after being skipped, and with nothing new to wake for", async () => {
+  const r = rig({
+    items: [item(51, ["P1", "crew-ok"])],
+    tickets: { 60: ticket(60, { labels: ["crew-doing"] }) },
+    wake: false,
+    verdictProfile: labelled,
+  });
+  r.store.setKv("work:skip", JSON.stringify(["51", "60"])); // the crew gave up on 60 before
+  await runWorkTick(r.deps);
+  expect(r.calls.implement).toBe(0);
+  requestTake(r.store, 60);
+  await runWorkTick(r.deps);
+  expect(jobOf(r.store).id).toBe("60");
+  expect(takeRequests(r.store)).toEqual([]);
+  expect(r.store.getKv("work:skip")).toBe('["51"]');
+});
+
+test("taken tickets wait for the running job and for the daily limit, in the order taken", async () => {
+  const r = rig({ pr: open(), tickets: { 60: ticket(60), 61: ticket(61) } });
+  seedJob(r.store);
+  requestTake(r.store, 60);
+  requestTake(r.store, 61);
+  await runWorkTick(r.deps);
+  expect(jobOf(r.store).id).toBe("51");
+  r.store.setKv("work:job", "");
+  r.store.setKv("work:day:2026-12-13", "3");
+  await runWorkTick(r.deps);
+  expect(jobOf(r.store).id).toBeUndefined();
+  expect(takeRequests(r.store)).toEqual([60, 61]);
+  r.store.setKv("work:day:2026-12-13", "0");
+  await runWorkTick(r.deps);
+  expect(jobOf(r.store).id).toBe("60");
+  expect(takeRequests(r.store)).toEqual([61]);
+});
+
+test("a taken ticket that is closed, done, claimed by someone or gone is dropped, and the owner is told", async () => {
+  const r = rig({
+    tickets: {
+      60: ticket(60, { open: false }),
+      61: ticket(61, { labels: ["done"] }),
+      62: ticket(62, { labels: ["crew-doing"] }),
+    },
+  });
+  for (const n of [60, 61, 62, 63]) requestTake(r.store, n);
+  await runWorkTick(r.deps);
+  expect(r.calls.implement).toBe(0);
+  expect(takeRequests(r.store)).toEqual([]);
+  expect(r.sent).toHaveLength(4);
+});
+
+test("when GitHub cannot be read a taken ticket stays queued", async () => {
+  const r = rig({ ticketsDown: true });
+  requestTake(r.store, 60);
+  await runWorkTick(r.deps);
+  expect(takeRequests(r.store)).toEqual([60]);
+});
+
+test("the worker gets the ticket's text, in every round", async () => {
+  const r = rig({
+    items: [item(51)],
+    tickets: { 51: ticket(51, { body: `sum <!-- x --> ${"y".repeat(9000)}` }) },
+  });
+  await runWorkTick(r.deps);
+  expect(r.calls.bodies[0]).toStartWith("sum   yyy");
+  expect(r.calls.bodies[0]).toHaveLength(8000);
+  const down = rig({ items: [item(51)], ticketsDown: true });
+  await runWorkTick(down.deps);
+  expect(down.calls.implement).toBe(1);
+});
+
+const asked = { repo: "o/web", number: 9, feedback: "lan:\nthe total is wrong" };
+
+test("a fix the owner asked for is one round: done, pushed, counted, then forgotten", async () => {
+  const r = rig({ pr: open() });
+  seedJob(r.store);
+  requestFix(r.store, asked);
+  await runWorkTick(r.deps);
+  expect(r.calls.feedback).toHaveLength(1);
+  expect(r.calls.feedback[0]).toContain("the total is wrong");
+  expect(r.cmds.some((c) => c.startsWith("git push"))).toBe(true);
+  expect(JSON.parse(r.store.getKv("work:job") ?? "{}").fixRounds).toBe(1);
+  expect(fixRequest(r.store)).toBeUndefined();
+  await runWorkTick(r.deps);
+  expect(r.calls.implement).toBe(1);
+});
+
+test("asked together with a blocking verdict, both are fixed in one round", async () => {
+  const r = rig({ pr: open(), comments: [verdict("BLOCK MERGE: missing validation")] });
+  seedJob(r.store);
+  requestFix(r.store, asked);
+  await runWorkTick(r.deps);
+  expect(r.calls.feedback).toHaveLength(1);
+  expect(r.calls.feedback[0]).toContain("missing validation");
+  expect(r.calls.feedback[0]).toContain("the total is wrong");
+});
+
+test("conflicts are solved first and the request is kept for the next round", async () => {
+  const r = rig({ pr: open({ mergeable: "CONFLICTING" }) });
+  seedJob(r.store);
+  requestFix(r.store, asked);
+  await runWorkTick(r.deps);
+  expect(r.calls.feedback[0]).toContain("conflicts");
+  expect(fixRequest(r.store)).toEqual(asked);
+});
+
+test("a push lost to the network keeps the request without working twice", async () => {
+  const o = {
+    pr: open(),
+    pushError: "fatal: unable to access: Could not resolve host" as string | undefined,
+  };
+  const r = rig(o as Parameters<typeof rig>[0]);
+  seedJob(r.store);
+  requestFix(r.store, asked);
+  await expect(runWorkTick(r.deps)).rejects.toThrow("push failed");
+  expect(fixRequest(r.store)).toEqual(asked);
+  o.pushError = undefined;
+  await runWorkTick(r.deps);
+  expect(r.calls.implement).toBe(1);
+  expect(fixRequest(r.store)).toBeUndefined();
+});
+
+test("a request for a job that ended starts nothing and is dropped", async () => {
+  const r = rig({ pr: open({ state: "merged" }) });
+  seedJob(r.store);
+  requestFix(r.store, asked);
+  await runWorkTick(r.deps);
+  expect(r.calls.implement).toBe(0);
+  expect(fixRequest(r.store)).toBeUndefined();
+  requestFix(r.store, asked);
+  await runWorkTick(r.deps);
+  expect(fixRequest(r.store)).toBeUndefined();
 });

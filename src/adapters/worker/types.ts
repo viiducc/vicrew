@@ -4,6 +4,8 @@ export type WorkInput = {
   url: string;
   worktree: string;
   notes: string[];
+  /** The ticket's text, written by anyone who can open one. */
+  body?: string;
   feedback?: string;
   playbook?: string;
 };

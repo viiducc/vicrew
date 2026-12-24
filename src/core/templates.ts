@@ -57,6 +57,8 @@ export function renderReviewResult(
     verdict: "pass" | "blocked" | "needs-human";
     round?: number;
     summary?: string;
+    /** The owner asked for this fix; no reviewer blocked anything. */
+    asked?: boolean;
   },
   lang: Lang,
 ): string {
@@ -66,8 +68,11 @@ export function renderReviewResult(
     blocked: `⛔ ${styled("bad", L(lang, "Review chặn merge, đang sửa", "Review blocked the merge, fixing") + round)}`,
     "needs-human": `🙋 ${styled("warn", L(lang, "Cần người merge hoặc quyết định", "Needs a human to merge or decide") + round)}`,
   }[r.verdict];
+  const title = r.asked
+    ? `🔧 ${styled("good", L(lang, "Đã sửa theo yêu cầu", "Fixed as you asked") + round)}`
+    : head;
   return blocks(
-    [head, cleanTitle(r.title, 90), ref(r.repo, r.number)],
+    [title, cleanTitle(r.title, 90), ref(r.repo, r.number)],
     r.summary ? [truncate(r.summary, 300)] : [],
     [r.url],
   );

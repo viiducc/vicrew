@@ -6,7 +6,7 @@ import { GuardedNotifier } from "../adapters/notify/guarded";
 import type { Channel, ChannelName, Notifier } from "../adapters/notify/types";
 import { ZaloNotifier } from "../adapters/notify/zalo";
 import { GithubTracker } from "../adapters/tracker/github";
-import type { Tracker } from "../adapters/tracker/types";
+import type { TicketSource, Tracker } from "../adapters/tracker/types";
 import { GithubVcs } from "../adapters/vcs/github";
 import type { Vcs } from "../adapters/vcs/types";
 import { bunRunner, type Runner } from "../util/exec";
@@ -17,7 +17,7 @@ export type Composed = {
   notifier: Notifier;
   /** The chats without the shared daily cap, for jobs that keep their own. */
   channels: Channel[];
-  tracker: Tracker;
+  tracker: Tracker & TicketSource;
   vcs: Vcs;
   store: Store;
 };

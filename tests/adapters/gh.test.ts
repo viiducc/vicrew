@@ -105,3 +105,27 @@ test("every gh call carries a timeout so a hung gh cannot block the daemon", asy
   await new GithubVcs(rec, { repos: ["o/a"] }).listOpenPrs();
   expect(opts.every((t) => typeof t === "number" && t > 0 && t <= 120_000)).toBe(true);
 });
+
+test("tracker.get reads one ticket with its text; a missing one is undefined, a failure is an error", async () => {
+  const row = { number: 7, title: "T", url: "u", labels: [], updatedAt: "x", body: "words", state: "OPEN" };
+  const cmds: string[][] = [];
+  const t = new GithubTracker(
+    async (cmd) => {
+      cmds.push(cmd);
+      return { code: 0, stdout: JSON.stringify(row), stderr: "" };
+    },
+    { repo: "o/r" },
+  );
+  expect(await t.get(7)).toMatchObject({ id: "o/r#7", body: "words", open: true });
+  expect(cmds[0]?.slice(0, 6)).toEqual(["gh", "issue", "view", "7", "--repo", "o/r"]);
+  expect((await new GithubTracker(ok({ ...row, state: "CLOSED" }), { repo: "o/r" }).get(7))?.open).toBe(
+    false,
+  );
+  const gone: Runner = async () => ({
+    code: 1,
+    stdout: "",
+    stderr: "GraphQL: Could not resolve to an issue or pull request with the number of 7.",
+  });
+  expect(await new GithubTracker(gone, { repo: "o/r" }).get(7)).toBeUndefined();
+  await expect(new GithubTracker(fail, { repo: "o/r" }).get(7)).rejects.toThrow(AdapterUnavailable);
+});
