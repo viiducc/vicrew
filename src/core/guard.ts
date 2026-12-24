@@ -418,7 +418,11 @@ const GIT_WRITERS = new Set(["push", "send-pack", "subtree", "lfs", "submodule",
 function startsCommand(argv: string[]): boolean {
   if (isEnvAssign(argv[0] as string)) return false;
   const bin = baseName(argv[0]);
-  if (bin === "gh") return GH_GROUPS.has(argv[1] ?? "");
+  if (bin === "gh") {
+    let i = 1; // gh accepts -R before the group
+    while (/^(-R|--repo(=|$))/.test(argv[i] ?? "")) i += argv[i] === "-R" || argv[i] === "--repo" ? 2 : 1;
+    return GH_GROUPS.has(argv[i] ?? "");
+  }
   if (SHELLS.has(bin)) return argv.some((t) => /^-[A-Za-z]*c[A-Za-z]*$/.test(t));
   if (bin !== "git") return false;
   const g = gitSubcommand(argv);

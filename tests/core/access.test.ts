@@ -366,6 +366,10 @@ test("F2: a write behind a launcher or an indirect git push is refused, even for
   for (const repo of ["o/api", "o/app"])
     for (const c of [
       `rtk gh pr comment 1 --repo ${repo} --body hi`,
+      `rtk gh -R ${repo} pr comment 1 --body hi`,
+      `rtk gh -R${repo} pr comment 1 --body hi`,
+      `rtk gh --repo ${repo} pr comment 1 --body hi`,
+      `rtk gh --repo=${repo} pr comment 1 --body hi`,
       `caffeinate -i gh pr comment 1 --repo ${repo} --body hi`,
       `setsid gh pr comment 1 --repo ${repo} --body hi`,
       `npx gh pr comment 1 --repo ${repo} --body hi`,
