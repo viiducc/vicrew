@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ChannelName, Notifier } from "../adapters/notify/types";
+import type { ChannelName } from "../adapters/notify/types";
 import { type Severity, TOOLS, type Tool } from "../adapters/scan/parse";
 import { INSTALL_HINT } from "../adapters/scan/run";
 import { type AccessLevel, type AccessTable, atLeast, levelOf, renderAccess, repoKey } from "../core/access";
@@ -8,16 +8,13 @@ import { isValidTime, isValidTimezone, ProfileSchema } from "../core/config";
 import { isValidProfileName, profileDir } from "../core/paths";
 
 import { askDiscord, type DiscordSetup } from "./discord-setup";
+import { askZalo, type ZaloSetup } from "./zalo-setup";
 
 export type WizardIO = { ask(q: string): Promise<string>; say(s: string): void };
 export type WizardDeps = {
   env: Record<string, string | undefined>;
-  zalo: {
-    getMe(token: string): Promise<{ ok: boolean; error?: string }>;
-    waitForChatId(token: string): Promise<string | undefined>;
-  };
+  zalo: ZaloSetup;
   discord: DiscordSetup;
-  makeNotifier(token: string, chatId: string): Notifier;
   installLaunchd(profile: string): Promise<void>;
   now?: () => number;
 };
@@ -39,13 +36,6 @@ const ACCESS_GUIDE = `What may vicrew do in each repo? Your GitHub account may r
   comment  read, plus comments, reviews and its own labels
   write    comment, plus bot/* branches and PRs`;
 const LEVELS: string[] = ["read", "comment", "write"];
-
-const ZALO_STEPS = `Step 2 — create your Zalo bot (about 2 minutes)
-  1. Open the Zalo app and search for the Official Account "Zalo Bot Manager".
-  2. In that chat, choose "Tạo bot" (Create bot). This opens the mini app Zalo Bot Creator.
-  3. Name the bot (the name must start with "Bot", e.g. "Bot MyCrew") and fill the required fields.
-  4. Press "Tạo Bot". Zalo then sends you a message with the Bot Token (looks like 12345689:abc-xyz).
-  Note: the free Basic plan allows 3,000 messages per month; vicrew caps itself at 20 per day.`;
 
 const SECURITY_GUIDE = `Step 5 — security scanning for merge requests (optional)
   Before the crew opens an MR it can scan for security problems. Pick where:
@@ -120,36 +110,16 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
   }
   const channels = chatNames(chats) as ChannelName[];
   const secrets: Record<string, string> = {};
-  if (channels.includes("zalo")) {
-    io.say(ZALO_STEPS);
-    const token = (await io.ask("\nPaste the Bot Token: ")).trim();
-    if (!token) {
-      io.say("No token given. Nothing was written.");
-      return { ok: false };
-    }
-    const me = await deps.zalo.getMe(token);
-    if (!me.ok) {
-      io.say(`Zalo rejected this token (${me.error ?? "unknown error"}). Nothing was written.`);
-      return { ok: false };
-    }
-    io.say(
-      'Token accepted.\n\nStep 3 — now open your new bot in Zalo and send it any message (e.g. "hi"). Waiting...',
-    );
-    let chatId = await deps.zalo.waitForChatId(token);
-    if (!chatId) {
-      chatId = (
-        await io.ask("Could not detect your chat. Paste the chat id manually (or press Enter to stop): ")
-      ).trim();
-      if (!chatId) {
-        io.say("No chat id. Nothing was written.");
-        return { ok: false };
-      }
-    }
-    io.say("Chat detected.");
-    secrets.ZALO_BOT_TOKEN = token;
-    secrets.ZALO_CHAT_ID = chatId;
-  }
   let act = false;
+  if (channels.includes("zalo")) {
+    const got = await askZalo(io, deps.zalo);
+    if (!got) {
+      io.say("Zalo was not connected. Nothing was written.");
+      return { ok: false };
+    }
+    Object.assign(secrets, got.secrets);
+    act = got.act;
+  }
   if (channels.includes("discord")) {
     const got = await askDiscord(io, deps.discord);
     if (!got) {
@@ -157,7 +127,7 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
       return { ok: false };
     }
     Object.assign(secrets, got.secrets);
-    act = got.act;
+    act ||= got.act;
   }
   io.say("\nStep 4 — project details");
 
@@ -526,10 +496,7 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
 
   const hello = `vicrew setup OK (profile ${name}). Daily report at ${time}.`;
   for (const c of channels) {
-    const test =
-      c === "zalo"
-        ? await deps.makeNotifier(secrets.ZALO_BOT_TOKEN ?? "", secrets.ZALO_CHAT_ID ?? "").send(hello)
-        : await deps.discord.send(secrets, hello);
+    const test = await deps[c].send(secrets, hello);
     if (!test.ok) {
       io.say(`Test message failed on ${c} (${test.error ?? "unknown"}). Nothing was written.`);
       return { ok: false };

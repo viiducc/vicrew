@@ -3,7 +3,6 @@ import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { ZaloNotifier } from "./adapters/notify/zalo";
 import { runReviewTick } from "./adapters/review/reviewer";
 import { renderCiWorkflow } from "./adapters/scan/ci";
 import { formatScan, runScan } from "./adapters/scan/run";
@@ -30,7 +29,7 @@ import { realDiscord } from "./init/discord-setup";
 import { installLaunchd } from "./init/launchd";
 import { runSetup } from "./init/setup";
 import { runWizard } from "./init/wizard";
-import { getMe, waitForChatId } from "./init/zalo-setup";
+import { realZalo } from "./init/zalo-setup";
 import { bunRunner } from "./util/exec";
 
 const USAGE =
@@ -78,9 +77,8 @@ async function setupCommand(): Promise<number> {
       wizard: async () => {
         const w = await runWizard(io, {
           env: process.env,
-          zalo: { getMe: (t) => getMe(t), waitForChatId: (t) => waitForChatId(t) },
+          zalo: realZalo,
           discord: realDiscord,
-          makeNotifier: (token, chatId) => new ZaloNotifier({ token, chatId }),
           installLaunchd: async (name) => {
             profileName = name;
             const res = await installLaunchd({
@@ -218,7 +216,7 @@ export async function main(argv: string[]): Promise<number> {
     if (cmd === "access") return runAccess(words, { configPath, print: console.log });
     const io = terminal();
     try {
-      return await runChannel(words, { configPath, secretsPath, io, discord: realDiscord });
+      return await runChannel(words, { configPath, secretsPath, io, zalo: realZalo, discord: realDiscord });
     } finally {
       io.close();
     }

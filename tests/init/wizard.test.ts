@@ -6,12 +6,20 @@ import { renderAccess } from "../../src/core/access";
 import { loadProfile, loadSecrets } from "../../src/core/config";
 import { runWizard } from "../../src/init/wizard";
 
-function harness(o: { sendOk?: boolean; meOk?: boolean; answers: string[]; home?: string; chats?: string }) {
+function harness(o: {
+  sendOk?: boolean;
+  meOk?: boolean;
+  answers: string[];
+  home?: string;
+  chats?: string;
+  act?: string;
+}) {
   const home = o.home ?? mkdtempSync(join(tmpdir(), "vicrew-w-"));
   const said: string[] = [];
   const q = [...o.answers];
   const asked: string[] = [];
   let installed = 0;
+  let code = "";
   let getMeCalls = 0;
   const deps = {
     env: { VICREW_HOME: home },
@@ -20,16 +28,17 @@ function harness(o: { sendOk?: boolean; meOk?: boolean; answers: string[]; home?
         getMeCalls++;
         return o.meOk === false ? { ok: false, error: "bad token" } : { ok: true };
       },
-      waitForChatId: async () => "chat-1",
+      waitForChatId: async (_t: string, c: string) => {
+        code = c;
+        return "chat-1";
+      },
+      send: async () => (o.sendOk === false ? { ok: false, error: "nope" } : { ok: true }),
     },
     discord: {
       check: async () => ({ ok: true as const, invite: "https://discord.com/invite-link" }),
       pair: async () => ({ ownerId: "9", channelId: "77" }),
       send: async () => ({ ok: true }),
     },
-    makeNotifier: () => ({
-      send: async () => (o.sendOk === false ? { ok: false, error: "nope" } : { ok: true }),
-    }),
     now: () => Date.UTC(2026, 11, 13, 1, 0, 0),
     installLaunchd: async () => {
       installed++;
@@ -39,13 +48,23 @@ function harness(o: { sendOk?: boolean; meOk?: boolean; answers: string[]; home?
     ask: async (question: string) => {
       asked.push(question);
       if (question.startsWith("Which chats?")) return o.chats ?? "";
+      if (question.startsWith("Act and reply from Zalo?")) return o.act ?? "";
       return q.shift() ?? "";
     },
     say: (s: string) => {
       said.push(s);
     },
   };
-  return { home, said, asked, deps, io, installed: () => installed, getMeCalls: () => getMeCalls };
+  return {
+    home,
+    said,
+    asked,
+    deps,
+    io,
+    installed: () => installed,
+    getMeCalls: () => getMeCalls,
+    code: () => code,
+  };
 }
 // profile, token, tracker repo, code repos, integration branch, report time, timezone, language,
 // access for o/ba, o/app, o/api, confirm access, install launchd?
@@ -607,4 +626,23 @@ test("chats: Discord alone asks nothing about Zalo; both are saved together", as
   const p = loadProfile(join(both.home, "demo", "vicrew.config.json"));
   expect(p.notify.channels).toEqual(["zalo", "discord"]);
   expect(p.chat.enabled).toBe(false);
+});
+
+test("chats: Zalo is paired with a code, and acts only after a yes", async () => {
+  const no = harness({ answers: ANSWERS });
+  await runWizard(no.io, no.deps);
+  expect(cfgOf(no).chat.enabled).toBe(false);
+  expect(no.asked).toContain("Act and reply from Zalo? [y/N]: ");
+  expect(no.code()).toMatch(/^\d{6}$/);
+  expect(no.said.join("\n")).toContain(no.code());
+  const yes = harness({ answers: ANSWERS, act: "y" });
+  await runWizard(yes.io, yes.deps);
+  expect(cfgOf(yes).chat.enabled).toBe(true);
+  const both = harness({
+    chats: "zalo, discord",
+    act: "y",
+    answers: ["demo", "TOKEN-1", "D-TOKEN", "", ...ANSWERS.slice(2)],
+  });
+  await runWizard(both.io, both.deps);
+  expect(cfgOf(both).chat.enabled).toBe(true); // one yes is enough
 });

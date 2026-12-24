@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DiscordRest } from "../adapters/notify/discord/rest";
 import type { Notifier } from "../adapters/notify/types";
+import { webhookUrl } from "../init/zalo-setup";
 import type { Runner } from "../util/exec";
 import { checkAccess, renderAccess, resolveAccess } from "./access";
 import { DERIVED_NOTE } from "./access-command";
@@ -136,6 +137,11 @@ export async function runDoctor(d: DoctorDeps): Promise<{ ok: boolean; lines: st
     } catch {
       fail("Zalo API not reachable — check your network");
     }
+    const token = existsSync(d.secretsPath) ? loadSecrets(d.secretsPath).ZALO_BOT_TOKEN : undefined;
+    if (profile?.chat.enabled && token && (await webhookUrl(token, d.fetch)))
+      fail(
+        "Numbers sent in Zalo will not reach vicrew: this bot has a webhook set. `vicrew channel add zalo` removes it",
+      );
   }
 
   if (!existsSync(d.dir)) {

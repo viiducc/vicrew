@@ -13,26 +13,30 @@ test("getMe ok:true on a valid token, ok:false with redacted error otherwise", a
   expect(r.error).not.toContain("TKN");
 });
 
-test("waitForChatId deletes the webhook, then returns the chat id of the first message", async () => {
+test("waitForChatId deletes the webhook, then takes only the code, from a private chat", async () => {
   const urls: string[] = [];
   let polls = 0;
   const f = (async (url: string) => {
     urls.push(url.replace(/bot[^/]+/, "bot<t>"));
     if (url.endsWith("/getUpdates")) {
       polls++;
-      return polls < 2
-        ? json({ ok: false, error_code: 408, description: "timeout" })
-        : json({
-            ok: true,
-            result: {
-              event_name: "message.text.received",
-              message: { chat: { id: "abc123", chat_type: "PRIVATE" }, text: "hi" },
-            },
-          });
+      const from = (id: string, chat_type: string, text: string) => ({
+        event_name: "message.text.received",
+        message: { chat: { id, chat_type }, text },
+      });
+      const result = [
+        undefined,
+        from("stranger", "PRIVATE", "hi"),
+        from("group", "GROUP", "123456"),
+        [from("stranger", "PRIVATE", "1234567"), from("abc123", "PRIVATE", " 123456 ")],
+      ][polls - 1];
+      return result
+        ? json({ ok: true, result })
+        : json({ ok: false, error_code: 408, description: "timeout" });
     }
     return json({ ok: true });
   }) as unknown as typeof fetch;
-  const id = await waitForChatId("T", { fetch: f, timeoutMs: 5000, sleep: async () => {} });
+  const id = await waitForChatId("T", "123456", { fetch: f, timeoutMs: 5000, sleep: async () => {} });
   expect(id).toBe("abc123");
   expect(urls[0]).toContain("/deleteWebhook");
 });
@@ -40,7 +44,7 @@ test("waitForChatId deletes the webhook, then returns the chat id of the first m
 test("waitForChatId gives up after the timeout and returns undefined", async () => {
   let now = 0;
   const f = (async () => json({ ok: false, error_code: 408 })) as unknown as typeof fetch;
-  const id = await waitForChatId("T", {
+  const id = await waitForChatId("T", "123456", {
     fetch: f,
     timeoutMs: 100,
     sleep: async () => {

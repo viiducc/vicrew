@@ -2,11 +2,12 @@ import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } fro
 import type { ChannelName } from "../adapters/notify/types";
 import { askDiscord, type DiscordSetup } from "../init/discord-setup";
 import type { WizardIO } from "../init/wizard";
+import { askZalo, type ZaloSetup } from "../init/zalo-setup";
 import { loadProfile, loadSecrets, ProfileSchema } from "./config";
 
-const USAGE = "usage: vicrew channel <list | add discord | remove <zalo|discord>> [--profile <name>]";
-/** The channels that can receive buttons and text. */
-const RECEIVES: ChannelName[] = ["discord"];
+const USAGE = "usage: vicrew channel <list | add <zalo|discord> | remove <zalo|discord>> [--profile <name>]";
+/** The channels that can receive what the owner sends. */
+const RECEIVES: ChannelName[] = ["zalo", "discord"];
 
 function replaceFile(path: string, text: string, mode: number): void {
   const tmp = `${path}.${process.pid}.tmp`;
@@ -28,12 +29,12 @@ function setSecrets(text: string, values: Record<string, string>): string {
 /** `vicrew channel`: adds or removes a chat of an existing profile without redoing its setup. */
 export async function runChannel(
   words: string[],
-  d: { configPath: string; secretsPath: string; io: WizardIO; discord: DiscordSetup },
+  d: { configPath: string; secretsPath: string; io: WizardIO; zalo: ZaloSetup; discord: DiscordSetup },
 ): Promise<number> {
   const { say } = d.io;
   const [sub = "list", name] = words;
   const known = name === "zalo" || name === "discord";
-  if (!(sub === "list" || (sub === "add" && name === "discord") || (sub === "remove" && known))) {
+  if (!(sub === "list" || ((sub === "add" || sub === "remove") && known))) {
     say(USAGE);
     return 1;
   }
@@ -79,13 +80,19 @@ export async function runChannel(
     return 0;
   }
   const secrets = existsSync(d.secretsPath) ? readFileSync(d.secretsPath, "utf8") : "";
-  const token = secrets ? loadSecrets(d.secretsPath).DISCORD_BOT_TOKEN : undefined;
-  const got = await askDiscord(d.io, d.discord, token);
+  const saved = secrets ? loadSecrets(d.secretsPath) : {};
+  const added: ChannelName = name === "zalo" ? "zalo" : "discord";
+  const got =
+    added === "zalo"
+      ? await askZalo(d.io, d.zalo, saved.ZALO_BOT_TOKEN)
+      : await askDiscord(d.io, d.discord, saved.DISCORD_BOT_TOKEN);
   if (!got) {
     say("Nothing was changed.");
     return 1;
   }
   replaceFile(d.secretsPath, setSecrets(secrets, got.secrets), 0o600);
-  save(have.includes("discord") ? have : [...have, "discord"], got.act);
+  // one switch for every chat: a "no" here must not mute another one that has it on
+  const others = chatOn && have.some((c) => c !== added && RECEIVES.includes(c));
+  save(have.includes(added) ? have : [...have, added], got.act || others);
   return 0;
 }

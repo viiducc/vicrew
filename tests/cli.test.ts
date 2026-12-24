@@ -374,3 +374,35 @@ test("doctor checks the Discord token, the chat and that buttons can arrive", as
   });
   expect(elsewhere.out).toContain("clear the Interactions Endpoint URL");
 });
+
+test("doctor, with the chat on, sees a webhook that keeps numbers away from vicrew", async () => {
+  const { dir } = eventsHome();
+  const file = join(dir, "vicrew.config.json");
+  const doctor = async (chat: boolean, info: () => Response) => {
+    writeFileSync(
+      file,
+      JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), chat: { enabled: chat } }),
+    );
+    const asked: string[] = [];
+    const r = await runDoctor({
+      configPath: file,
+      secretsPath: join(dir, "secrets.env"),
+      dir,
+      runner: async () => ({ code: 0, stdout: "ok", stderr: "" }),
+      fetch: (async (u: string) => {
+        asked.push(u);
+        return u.endsWith("/getWebhookInfo") ? info() : new Response("{}");
+      }) as unknown as typeof fetch,
+    });
+    return { ok: r.ok, out: r.lines.join("\n"), asked: asked.join() };
+  };
+  const set = () => new Response('{"ok":true,"result":{"url":"https://x"}}');
+  const bad = await doctor(true, set);
+  expect(bad.ok).toBe(false);
+  expect(bad.out).toContain("webhook");
+  expect((await doctor(true, () => new Response('{"ok":true,"result":{"url":""}}'))).ok).toBe(true);
+  expect((await doctor(true, () => new Response("oops", { status: 500 }))).ok).toBe(true);
+  const off = await doctor(false, set);
+  expect(off.ok).toBe(true);
+  expect(off.asked).not.toContain("getWebhookInfo");
+});
