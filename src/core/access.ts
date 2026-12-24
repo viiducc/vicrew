@@ -125,7 +125,13 @@ function ghRepos(args: string[]): string[] {
       name = a.slice(0, 2);
       val = a.slice(2);
     }
-    if (!a.startsWith("--") && a.length > 2 && a.indexOf("R") > 1 && !TEXT_FLAGS.has(a.slice(0, 2)))
+    if (
+      a.startsWith("-") &&
+      !a.startsWith("--") &&
+      a.length > 2 &&
+      a.indexOf("R") > 1 &&
+      !TEXT_FLAGS.has(a.slice(0, 2))
+    )
       return []; // -dR o/x
     if (REPO_FLAGS.includes(name)) {
       if (wasPending) return []; // it may be the value of the flag before it, not a target

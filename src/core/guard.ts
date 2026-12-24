@@ -145,11 +145,14 @@ function isUnclear(line: string): boolean {
     const toks = tokenize(body);
     const first = toks.find((t) => !isEnvAssign(t));
     if (first !== undefined && KEYWORDS.has(first)) return true;
-    if (
-      toks.some((t) => ["eval", "source", ".", "-S"].includes(baseName(t)) || t.startsWith("--split-string"))
-    )
-      return true;
-    const runsShell = toks.some((t) => SHELLS.has(baseName(t)));
+    // `.`, source and a shell count in command position (or behind a wrapper); -S only for env
+    const at = toks.findIndex((t) => !isEnvAssign(t));
+    const head = at >= 0 ? baseName(toks[at]) : "";
+    const cmdToks = at < 0 ? [] : WRAPPERS.has(head) ? toks.slice(at) : [toks[at] as string];
+    if (cmdToks.some((t) => ["eval", "source", "."].includes(baseName(t)))) return true;
+    if (cmdToks.some((t) => baseName(t) === "env") && toks.some((t) => t === "-S")) return true;
+    if (toks.some((t) => t.startsWith("--split-string"))) return true;
+    const runsShell = cmdToks.some((t) => SHELLS.has(baseName(t)));
     if (runsShell && !toks.some((t) => /^-[A-Za-z]*c[A-Za-z]*$/.test(t))) return true;
   }
   return false;

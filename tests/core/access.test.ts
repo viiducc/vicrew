@@ -116,3 +116,19 @@ test("fix r2: a flag that may take a value hides the target", () => {
   expect(need("gh pr review 1 --approve --repo o/a").repos).toEqual(["o/a"]);
   expect(need("gh pr comment 1 -bRelease --repo o/a").repos).toEqual(["o/a"]);
 });
+
+test("fewer false refusals: -R inside a word is not a flag cluster", () => {
+  expect(
+    ghNeed([
+      "gh",
+      "pr",
+      "comment",
+      "https://github.com/o/webRepo/pull/3",
+      "--repo",
+      "o/webRepo",
+      "--body",
+      "x",
+    ]).repos,
+  ).toEqual(["o/webrepo"]);
+  expect(ghNeed(["gh", "pr", "edit", "1", "--repo", "o/a", "--add-reviewer", "BobR"]).repos).toEqual(["o/a"]);
+});

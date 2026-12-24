@@ -268,3 +268,16 @@ test("fix r2: empty arguments do not shift gh api flags", () => {
   no("gh api -q '' -XDELETE repos/o/r", "gh-write");
   no("gh api -H '' --method=DELETE repos/o/r", "gh-write");
 });
+
+test("fewer false refusals: `.`, source, shells and -S only count where they run", () => {
+  ok("git add . && git commit -m x");
+  ok("git diff -- .");
+  ok("git commit -S -m x");
+  for (const c of [
+    ". ./x.sh && gh pr merge 3",
+    "echo 'gh pr merge 3' | bash",
+    "env -S 'gh pr merge 3'",
+    "sudo -u me bash x.sh && gh pr view 1",
+  ])
+    no(c, "unclear-command");
+});
