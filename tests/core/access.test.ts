@@ -1,6 +1,15 @@
 import { expect, test } from "bun:test";
-import { atLeast, ghNeed, levelOf, normalizeRepo } from "../../src/core/access";
+import {
+  AccessDenied,
+  atLeast,
+  checkAccess,
+  ghNeed,
+  levelOf,
+  normalizeRepo,
+  withAccess,
+} from "../../src/core/access";
 import { tokenize } from "../../src/core/guard";
+import type { Runner } from "../../src/util/exec";
 
 test("normalizeRepo understands names and GitHub URLs, ignoring case", () => {
   for (const s of [
@@ -131,4 +140,84 @@ test("fewer false refusals: -R inside a word is not a flag cluster", () => {
     ]).repos,
   ).toEqual(["o/webrepo"]);
   expect(ghNeed(["gh", "pr", "edit", "1", "--repo", "o/a", "--add-reviewer", "BobR"]).repos).toEqual(["o/a"]);
+});
+
+const table = { "o/app": "write", "o/tickets": "comment", "o/api": "read" } as const;
+const urls =
+  (...u: string[]): Runner =>
+  async (cmd) =>
+    cmd.includes("get-url")
+      ? { code: 0, stdout: `${u.join("\n")}\n`, stderr: "" }
+      : { code: 0, stdout: "", stderr: "" };
+const allowed = async (c: string | string[], runner = urls("git@github.com:o/app.git")) =>
+  (await checkAccess(c, { table, runner, cwd: "/wt" })).allow;
+
+test("each level allows exactly its own writes; unlisted repos are read only", async () => {
+  const cases: [string, boolean, boolean, boolean][] = [
+    // command, write repo, comment repo, read repo
+    ["gh pr view 1 --repo R", true, true, true],
+    ["gh pr comment 1 --repo R --body x", true, true, false],
+    ["gh issue edit 1 --repo R --add-label x", true, true, false],
+    ["gh api repos/R/issues/1/comments -f body=x", true, true, false],
+    ["gh pr create --repo R --base develop", true, false, false],
+    ["gh pr merge 1 --repo R --squash", true, false, false],
+  ];
+  for (const [c, w, m, r] of cases) {
+    expect(await allowed(c.replace("R", "o/app"))).toBe(w);
+    expect(await allowed(c.replace("R", "o/tickets"))).toBe(m);
+    expect(await allowed(c.replace("R", "o/api"))).toBe(r);
+    expect(await allowed(c.replace("R", "o/unlisted"))).toBe(r);
+  }
+});
+
+test("an unknown target is refused, and one bad repo or segment refuses the whole command", async () => {
+  expect(await allowed("gh pr comment 1 --body x")).toBe(false);
+  expect(await allowed("gh pr comment https://github.com/o/api/pull/3 --repo o/app")).toBe(false);
+  expect(await allowed("bash -c 'bun test && gh pr comment 1 --repo o/api'")).toBe(false);
+  expect(await allowed("bun test")).toBe(true);
+});
+
+test("git push is judged on the real push URLs", async () => {
+  const push = "git push -u origin bot/1-x";
+  for (const u of ["git@github.com:o/app.git", "https://github.com/O/App", "git@github-work:o/app.git"])
+    expect(await allowed(push, urls(u))).toBe(true);
+  expect(await allowed(push, urls("git@github.com:o/api.git"))).toBe(false);
+  expect(await allowed(push, urls("git@github.com:o/app.git", "git@github.com:o/api.git"))).toBe(false);
+  expect(await allowed(push, urls("https://gitlab.com/o/app.git"))).toBe(false);
+  expect(await allowed("git push https://github.com/o/api.git bot/1-x")).toBe(false);
+  expect(await allowed("git push -o origin https://github.com/o/api.git bot/1-x")).toBe(false);
+  expect(await allowed("git push")).toBe(false); // no remote named
+  expect(await allowed(push, async () => ({ code: 2, stdout: "", stderr: "no such remote" }))).toBe(false);
+  expect(await allowed(push, async () => ({ code: 0, stdout: "", stderr: "" }))).toBe(false); // prints nothing
+  expect(await allowed("git push --repo=o/app bot/1-x")).toBe(false);
+});
+
+test("the push URL is resolved in the same place the push would run", async () => {
+  const seen: [string[], string | undefined][] = [];
+  const runner: Runner = async (cmd, o) => {
+    seen.push([cmd, o?.cwd]);
+    return { code: 0, stdout: "git@github.com:o/app.git\n", stderr: "" };
+  };
+  await checkAccess("git -C /code/app push origin bot/1-x", { table, runner, cwd: "/wt" });
+  expect(seen).toEqual([
+    [["git", "-C", "/code/app", "remote", "get-url", "--push", "--all", "origin"], "/wt"],
+  ]);
+});
+
+test("withAccess never runs a refused command, reports it, and passes options through", async () => {
+  const ran: string[][] = [];
+  const denied: string[] = [];
+  const run = withAccess(
+    async (c, o) => {
+      ran.push(c);
+      return { code: 0, stdout: o?.cwd ?? "", stderr: "" };
+    },
+    { table, onDenied: (_c, v) => denied.push(v.rule) },
+  );
+  const err = await run(["gh", "pr", "comment", "3", "--repo", "o/api", "--body", "x"]).catch((e) => e);
+  expect(err).toBeInstanceOf(AccessDenied);
+  expect(err.message).toMatch(/^guard blocked \(repo-access\): o\/api is "read"; this needs "comment"/);
+  expect(ran).toEqual([]);
+  expect(denied).toEqual(["repo-access"]);
+  expect((await run(["bun", "test"], { cwd: "/wt" })).stdout).toBe("/wt");
 });

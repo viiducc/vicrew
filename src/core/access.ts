@@ -1,4 +1,5 @@
-import { parseGhApi } from "./guard";
+import type { Runner } from "../util/exec";
+import { parseGhApi, simpleCommands } from "./guard";
 
 export type AccessLevel = "read" | "comment" | "write";
 export type AccessTable = Record<string, AccessLevel>;
@@ -166,4 +167,102 @@ export function ghNeed(argv: string[]): { level: AccessLevel; repos: string[] } 
     return { level, repos: repo ? [repo] : [] };
   }
   return { level: ghLevel(grp, sub), repos: ghRepos(argv.slice(1)) };
+}
+
+export type AccessVerdict = { allow: true } | { allow: false; rule: "repo-access"; reason: string };
+
+/** Thrown by `withAccess`; the message reads `guard blocked (repo-access): <reason>`. */
+export class AccessDenied extends Error {
+  constructor(readonly reason: string) {
+    super(`guard blocked (repo-access): ${reason}`);
+    this.name = "AccessDenied";
+  }
+}
+
+const refuse = (reason: string): AccessVerdict => ({ allow: false, rule: "repo-access", reason });
+const GIT_GLOBAL_VALUE = ["-C", "-c", "--git-dir", "--work-tree", "--namespace"];
+const PUSH_VALUE_FLAGS = ["-o", "--push-option", "--receive-pack", "--exec"];
+
+/** Judges every named repo against the table for the level a command needs. */
+function judge(table: AccessTable, repos: string[], need: AccessLevel): AccessVerdict | undefined {
+  for (const repo of new Set(repos)) {
+    const have = levelOf(table, repo);
+    if (!atLeast(have, need)) return refuse(`${repo} is "${have}"; this needs "${need}"`);
+  }
+  return undefined;
+}
+
+async function checkPush(
+  argv: string[],
+  o: { table: AccessTable; runner: Runner; cwd?: string },
+): Promise<AccessVerdict | undefined> {
+  let i = 1;
+  while (i < argv.length && (argv[i] as string).startsWith("-"))
+    i += GIT_GLOBAL_VALUE.includes(argv[i] as string) ? 2 : 1;
+  if (argv[i] !== "push") return undefined;
+  const globals = argv.slice(1, i);
+  const args = argv.slice(i + 1);
+  const positional: string[] = [];
+  for (let j = 0; j < args.length; j++) {
+    const a = args[j] as string;
+    if (a === "--repo" || a.startsWith("--repo=")) return refuse("git push --repo cannot be judged");
+    if (PUSH_VALUE_FLAGS.includes(a)) j++;
+    else if (!a.startsWith("-")) positional.push(a);
+  }
+  const remote = positional[0];
+  if (!remote) return refuse("git push without a named remote cannot be judged");
+  let urls = [remote];
+  if (!/[:/]/.test(remote)) {
+    const r = await o.runner(["git", ...globals, "remote", "get-url", "--push", "--all", remote], {
+      cwd: o.cwd,
+    });
+    urls = r.stdout.split("\n").filter((u) => u.trim());
+    if (r.code !== 0 || urls.length === 0) return refuse(`the push URL of "${remote}" cannot be resolved`);
+  }
+  const repos: string[] = [];
+  for (const u of urls) {
+    const repo = normalizeRepo(u);
+    if (!repo) return refuse(`${u.trim()} is not a GitHub repo this crew can judge`);
+    repos.push(repo);
+  }
+  return judge(o.table, repos, "write") ?? { allow: true };
+}
+
+/** Decides whether a command (argv or shell line) may run, given the access level of each repo. */
+export async function checkAccess(
+  cmd: string | string[],
+  o: { table: AccessTable; runner: Runner; cwd?: string },
+): Promise<AccessVerdict> {
+  const cmds = simpleCommands(cmd);
+  if (!cmds) return refuse("this command line cannot be judged plainly; run one plain command at a time");
+  for (const argv of cmds) {
+    const bin = (argv[0] ?? "").split("/").pop();
+    if (bin === "gh") {
+      const { level, repos } = ghNeed(argv);
+      if (level === "read") continue;
+      if (repos.length === 0)
+        return refuse(`gh ${argv[1] ?? ""} ${argv[2] ?? ""} does not name its repo (use --repo)`);
+      const v = judge(o.table, repos, level);
+      if (v) return v;
+    } else if (bin === "git") {
+      const v = await checkPush(argv, o);
+      if (v && !v.allow) return v;
+    }
+  }
+  return { allow: true };
+}
+
+/** Wraps a runner so a command that breaks the repo levels never runs. */
+export function withAccess(
+  runner: Runner,
+  o: { table: AccessTable; onDenied?: (cmd: string[], v: { rule: string; reason: string }) => void },
+): Runner {
+  return async (cmd, opts) => {
+    const v = await checkAccess(cmd, { table: o.table, runner, cwd: opts?.cwd });
+    if (!v.allow) {
+      o.onDenied?.(cmd, v);
+      throw new AccessDenied(v.reason);
+    }
+    return runner(cmd, opts);
+  };
 }
