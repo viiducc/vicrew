@@ -46,7 +46,41 @@ function buildPrompt(texts: { author: string; body: string }[], lang: Lang): str
   ].join("\n");
 }
 
-/** Summaries through `claude -p` with no tools, no MCP servers and none of the user's own customizations. */
+/**
+ * One answer from `claude -p` with no tools, no MCP servers and none of the user's own customizations.
+ * Undefined when it failed or took too long.
+ */
+export async function askClaude(
+  run: Runner,
+  o: { prompt: string; model: string; timeoutMs?: number },
+): Promise<string | undefined> {
+  const r = await run(
+    [
+      "claude",
+      "-p",
+      o.prompt,
+      "--model",
+      o.model,
+      "--tools",
+      "",
+      "--strict-mcp-config",
+      "--safe-mode",
+      "--no-session-persistence",
+      "--output-format",
+      "json",
+    ],
+    { cwd: tmpdir(), timeoutMs: o.timeoutMs ?? 60_000 },
+  ).catch(() => undefined);
+  if (r?.code !== 0) return undefined;
+  try {
+    const answer = JSON.parse(r.stdout) as { result?: unknown; is_error?: boolean };
+    return typeof answer.result === "string" && !answer.is_error ? answer.result : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Short summaries of comments. */
 export class ClaudeSummarizer implements Summarizer {
   constructor(
     private run: Runner,
@@ -67,29 +101,17 @@ export class ClaudeSummarizer implements Summarizer {
   }
 
   private async ask(prompt: string): Promise<Summary | undefined> {
+    const said = await askClaude(this.run, {
+      prompt,
+      model: this.o.model,
+      ...(this.o.timeoutMs ? { timeoutMs: this.o.timeoutMs } : {}),
+    });
+    if (said === undefined) return undefined;
     try {
-      const r = await this.run(
-        [
-          "claude",
-          "-p",
-          prompt,
-          "--model",
-          this.o.model,
-          "--tools",
-          "",
-          "--strict-mcp-config",
-          "--safe-mode",
-          "--no-session-persistence",
-          "--output-format",
-          "json",
-        ],
-        { cwd: tmpdir(), timeoutMs: this.o.timeoutMs ?? 60_000 },
-      );
-      if (r.code !== 0) return undefined;
-      const answer = JSON.parse(r.stdout) as { result?: unknown; is_error?: boolean };
-      if (typeof answer.result !== "string" || answer.is_error) return undefined;
-      const json = answer.result.slice(answer.result.indexOf("{"), answer.result.lastIndexOf("}") + 1);
-      const { what, todo } = JSON.parse(json) as { what?: unknown; todo?: unknown };
+      const { what, todo } = JSON.parse(said.slice(said.indexOf("{"), said.lastIndexOf("}") + 1)) as {
+        what?: unknown;
+        todo?: unknown;
+      };
       const text = typeof what === "string" ? cleanLine(what, MAX_SUMMARY) : "";
       if (!text) return undefined;
       return {

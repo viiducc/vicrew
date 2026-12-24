@@ -72,6 +72,10 @@ export class DiscordChannel implements Channel {
     return { ok: true, ...(id ? { messageRef: id } : {}) };
   }
 
+  async typing(): Promise<void> {
+    await this.o.rest.call("POST", `/channels/${this.o.channelId}/typing`);
+  }
+
   async updateCard(messageRef: string, c: Card): Promise<void> {
     const r = await this.o.rest.call("PATCH", `/channels/${this.o.channelId}/messages/${messageRef}`, {
       ...this.body(c),

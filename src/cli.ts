@@ -349,7 +349,7 @@ export async function main(argv: string[]): Promise<number> {
         ? {
             chat: (signal) =>
               listen(
-                composeChat(profile, c, () => loadProfile(configPath), console.log, runner),
+                composeChat(profile, c, dir, () => loadProfile(configPath), console.log, runner),
                 signal,
               ),
           }

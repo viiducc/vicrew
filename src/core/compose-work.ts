@@ -1,17 +1,20 @@
 import { join } from "node:path";
 import { ClaudeReviewer, type ReviewDeps } from "../adapters/review/reviewer";
 import { formatScan, runScan } from "../adapters/scan/run";
-import { ClaudeSummarizer } from "../adapters/summary/claude";
+import { askClaude, ClaudeSummarizer } from "../adapters/summary/claude";
 import { GithubPrSource } from "../adapters/vcs/prs";
 import type { Visual } from "../adapters/visual/types";
 import { ClaudeWorker } from "../adapters/worker/claude";
 import { bunRunner, type Runner } from "../util/exec";
 import type { ChatDeps } from "./chat/actions";
+import { withAnswers } from "./chat/answer";
 import { Cards } from "./chat/cards";
 import type { Composed } from "./compose";
 import type { Profile } from "./config";
 import type { EventsDeps } from "./events/tick";
+import { generateReport } from "./generate";
 import { Knowledge } from "./knowledge";
+import { plain } from "./style";
 import { collectSignals } from "./watch";
 import type { WorkDeps } from "./work";
 
@@ -94,11 +97,17 @@ export function composeEvents(
 export function composeChat(
   profile: Profile,
   c: Composed,
+  dir: string,
   readProfile: () => Profile,
   log: (m: string) => void,
   runner: Runner = bunRunner,
 ): ChatDeps {
-  return {
+  const knowledge = new Knowledge(join(dir, "knowledge"));
+  return withAnswers({
+    ask: (prompt) => askClaude(runner, { prompt, model: profile.chat.model }),
+    notes: (q) => knowledge.search(q),
+    ticket: (n) => c.tracker.get(n),
+    overview: async () => plain(await generateReport({ profile, ...c }, Date.now())),
     profile: readProfile,
     lang: profile.language,
     store: c.store,
@@ -107,5 +116,5 @@ export function composeChat(
     runner,
     now: Date.now,
     log,
-  };
+  });
 }

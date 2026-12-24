@@ -65,3 +65,17 @@ export function cleanLine(s: string, max: number): string {
 export function cleanTitle(s: string, max: number): string {
   return cleanLine(s.replace(/^\s*(?:\[[^\]]{1,20}\](?!\()\s*)+/, ""), max) || cleanLine(s, max);
 }
+
+/** Like `cleanLine` for a text of several lines: keeps its paragraphs and lists. */
+export function cleanText(s: string, max: number): string {
+  const lines = s.split("\n").map((l) => {
+    const item = /^\s*(?:[-*+•]|\d+[.)])\s+/.test(l);
+    const words = cleanLine(l.replace(/^\s*(?:[-*+•]|\d+[.)])\s+/, ""), max);
+    return item && words ? `• ${words}` : words;
+  });
+  const text = lines
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return text.length <= max ? text : `${text.slice(0, text.lastIndexOf(" ", max - 1))}…`;
+}

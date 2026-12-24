@@ -36,7 +36,8 @@ export async function listen(d: ChatDeps, signal: AbortSignal): Promise<void> {
             {
               form: (id) => formFor(d, id),
               onInput: async (i) => {
-                if (i.kind !== "text") await runAction(d, { ...i, channel: c.name });
+                if (i.kind === "text") await d.text?.({ ...i, channel: c.name });
+                else await runAction(d, { ...i, channel: c.name });
               },
             },
             signal,

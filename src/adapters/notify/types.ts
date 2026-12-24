@@ -30,6 +30,8 @@ export interface Channel extends Notifier {
     c: Card,
     o?: { key?: string; replyTo?: string },
   ): Promise<{ ok: boolean; messageRef?: string; error?: string }>;
+  /** Shows that an answer is being written. */
+  typing?(): Promise<void>;
   updateCard?(messageRef: string, c: Card): Promise<void>;
   start?(h: ChatHandlers, signal: AbortSignal): Promise<void>;
 }

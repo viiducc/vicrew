@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Channel, ChannelName, ChatHandlers } from "../../adapters/notify/types";
+import type { Channel, ChannelName, ChatHandlers, ChatInput } from "../../adapters/notify/types";
 import type { Runner } from "../../util/exec";
 import { checkAccess, ghNeed, resolveAccess } from "../access";
 import type { Profile } from "../config";
@@ -22,7 +22,9 @@ export type ChatDeps = {
   now: () => number;
   log: (m: string) => void;
   /** Answers a stored question in the chat it was asked in. */
-  answer?: (q: { channel: ChannelName; text: string; card: StoredCard }) => Promise<void>;
+  answer?: (q: { channel: ChannelName; text: string; card: StoredCard; replyTo?: string }) => Promise<void>;
+  /** Handles what the owner writes. */
+  text?: (i: Extract<ChatInput, { kind: "text" }> & { channel: ChannelName }) => Promise<void>;
 };
 
 const MAX_FEEDBACK = 4000;
@@ -166,11 +168,16 @@ async function refresh(d: ChatDeps, cardId: string): Promise<void> {
   );
 }
 
-async function perform(d: ChatDeps, card: StoredCard, a: StoredAction, from: ChannelName): Promise<Outcome> {
+async function perform(
+  d: ChatDeps,
+  card: StoredCard,
+  a: StoredAction,
+  from: { channel: ChannelName; messageRef: string },
+): Promise<Outcome> {
   const vi = d.lang === "vi";
   if (a.kind === "ignore") return { state: "done", result: vi ? "Đã bỏ qua" : "Ignored" };
   if (a.kind === "ask") {
-    await d.answer?.({ channel: from, text: a.text ?? "", card });
+    await d.answer?.({ channel: from.channel, text: a.text ?? "", card, replyTo: from.messageRef });
     return { state: "done" };
   }
   let p: Profile;
@@ -220,7 +227,7 @@ export async function runAction(
   let out: Outcome;
   try {
     // `result` is from the last try: posting looks at it to know there was one
-    out = await perform(d, card, { ...before, ...(i.text === undefined ? {} : { text: i.text }) }, i.channel);
+    out = await perform(d, card, { ...before, ...(i.text === undefined ? {} : { text: i.text }) }, i);
   } catch (e) {
     d.log(`chat: ${before.kind} failed: ${e instanceof Error ? e.message : String(e)}`);
     out = { state: "open", result: vi ? "⚠️ Có lỗi, hãy thử lại" : "⚠️ Something failed, please try again" };
