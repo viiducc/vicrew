@@ -6,6 +6,7 @@ import type { PrInfo, PrSource } from "../adapters/vcs/prs";
 import type { Visual } from "../adapters/visual/types";
 import type { Worker } from "../adapters/worker/types";
 import type { Runner } from "../util/exec";
+import { AccessDenied, resolveAccess, withAccess } from "./access";
 import type { Profile } from "./config";
 import { checkCommand, type GuardOpts, tokenize } from "./guard";
 import { type Action, decide } from "./loop";
@@ -105,7 +106,16 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
     ...(p.tracker.doneLabel ? { doneLabel: p.tracker.doneLabel } : {}),
     extraDeny: w.extraDeny,
   };
-  const run = guardedRunner(d.runner, guardOpts, d.store, d.now);
+  const checked = withAccess(d.runner, {
+    table: resolveAccess(p),
+    onDenied: (cmd, v) =>
+      d.store.addEvent({
+        ts: d.now(),
+        kind: "guard_denied",
+        detail: `${v.rule}: ${cmd.join(" ").slice(0, 200)}`,
+      }),
+  });
+  const run = guardedRunner(checked, guardOpts, d.store, d.now);
   const say = async (text: string) => {
     const r = await d.notifier.send(text);
     if (!r.ok) d.log(`notify failed: ${r.error}`);
@@ -436,7 +446,13 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
     job = await start(next);
     if (!job) return;
   }
-  await advance(job);
+  try {
+    await advance(job);
+  } catch (e) {
+    if (!(e instanceof AccessDenied)) throw e;
+    // a refused command would be refused again next tick: hand the job to the owner instead
+    await escalate(job, "blocked", e.message);
+  }
   if (!loadJob()) state("planner", "idle");
 
   async function start(item: Item): Promise<Job | undefined> {

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
+import { atLeast, levelOf, normalizeRepo } from "./access";
 
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "must be HH:MM");
 
@@ -138,6 +139,7 @@ const BaseProfile = z.object({
     repos: z.array(z.string().min(1)).min(1),
     integrationBranch: z.string().min(1),
   }),
+  access: z.record(z.string().min(1), z.enum(["read", "comment", "write"])).optional(),
 });
 
 export const ProfileSchema = BaseProfile.superRefine((p, ctx) => {
@@ -165,7 +167,37 @@ export const ProfileSchema = BaseProfile.superRefine((p, ctx) => {
       if (!p.work.repoPaths[r])
         bad(["work", "repoPaths", r], `repoPaths needs a local checkout path for ${r}`);
   }
+  if (p.access) validateAccess(p, bad);
 });
+
+function validateAccess(
+  p: z.infer<typeof BaseProfile>,
+  bad: (path: (string | number)[], message: string) => void,
+): void {
+  const access = p.access ?? {};
+  const key = (r: string) => normalizeRepo(r) ?? r.toLowerCase();
+  const known = new Set([p.tracker.repo, ...p.vcs.repos].map(key));
+  const seen = new Set<string>();
+  for (const k of Object.keys(access)) {
+    if (!known.has(key(k)))
+      bad(["access", k], `${k} is not a repo of this profile (the tracker or vcs.repos); check the spelling`);
+    if (seen.has(key(k))) bad(["access", k], `${k} is listed twice in access (names ignore case)`);
+    seen.add(key(k));
+  }
+  const need = (repo: string, level: "comment" | "write", why: string) => {
+    if (!atLeast(levelOf(access, repo), level))
+      bad(["access"], `${repo} is "${levelOf(access, repo)}" in access but ${why} needs "${level}"`);
+  };
+  if (p.work.enabled) {
+    for (const r of p.work.repos) need(r, "write", "the work loop pushing there");
+    need(p.tracker.repo, "comment", "the work loop claiming tickets");
+  }
+  if (p.reviewer.enabled) {
+    for (const r of p.reviewer.repos) need(r, "comment", "the reviewer commenting there");
+    if (p.reviewer.autoMerge === "squash")
+      for (const r of p.reviewer.autoMergeRepos) need(r, "write", "auto-merge there");
+  }
+}
 
 export type Profile = z.infer<typeof ProfileSchema>;
 

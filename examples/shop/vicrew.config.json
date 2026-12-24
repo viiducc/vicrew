@@ -20,6 +20,11 @@
     "repos": ["acme/shop-web", "acme/shop-api"],
     "integrationBranch": "develop"
   },
+  "access": {
+    "acme/shop-web": "write",
+    "acme/shop-tickets": "comment",
+    "acme/shop-api": "read"
+  },
   "work": {
     "enabled": false,
     "pollSeconds": 120,

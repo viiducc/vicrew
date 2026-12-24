@@ -1,4 +1,5 @@
 import type { Runner } from "../util/exec";
+import type { Profile } from "./config";
 import { directCommand, gitSubcommand, parseGhApi, simpleCommands } from "./guard";
 
 export type AccessLevel = "read" | "comment" | "write";
@@ -290,4 +291,27 @@ export function withAccess(
     }
     return runner(cmd, opts);
   };
+}
+
+const repoKey = (r: string) => normalizeRepo(r) ?? r.toLowerCase();
+
+/** The level of every repo of a profile, keyed as the profile spells it: `access` when given, else derived from the roles. */
+export function resolveAccess(
+  p: Pick<Profile, "access" | "work" | "reviewer" | "tracker" | "vcs">,
+): AccessTable {
+  const derived = new Map<string, AccessLevel>();
+  const raise = (repos: string[], level: AccessLevel) => {
+    for (const r of repos) {
+      const have = derived.get(repoKey(r)) ?? "read";
+      if (!atLeast(have, level)) derived.set(repoKey(r), level);
+    }
+  };
+  raise([p.tracker.repo, ...p.reviewer.repos], "comment");
+  raise([...p.work.repos, ...p.reviewer.autoMergeRepos], "write");
+  const out: AccessTable = {};
+  for (const name of [p.tracker.repo, ...p.vcs.repos]) {
+    if (Object.keys(out).some((k) => repoKey(k) === repoKey(name))) continue;
+    out[name] = p.access ? levelOf(p.access, name) : (derived.get(repoKey(name)) ?? "read");
+  }
+  return out;
 }

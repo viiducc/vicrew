@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadProfile, loadSecrets } from "../../src/core/config";
+import { resolveAccess } from "../../src/core/access";
+import { loadProfile, loadSecrets, ProfileSchema } from "../../src/core/config";
 import { profileDir } from "../../src/core/paths";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "vicrew-"));
@@ -116,4 +117,65 @@ test("verify section: off by default; enabling it needs at least one run or a co
   const v = loadProfile(ok).verify;
   expect(v.runs[0]?.timeoutSec).toBe(900);
   expect(v.compare?.tolerance).toBe(0);
+});
+
+const accessBase = {
+  name: "demo",
+  tracker: { type: "github", repo: "o/tickets" },
+  vcs: { type: "github", repos: ["o/app", "o/api"], integrationBranch: "develop" },
+};
+const work = { enabled: true, repos: ["o/app"], repoPaths: { "o/app": "/c/app" } };
+
+test("access: derived for old profiles, explicit when given", () => {
+  const old = ProfileSchema.parse({
+    ...accessBase,
+    work,
+    reviewer: { enabled: true, repos: ["o/app", "o/api"] },
+  });
+  expect(resolveAccess(old)).toEqual({ "o/app": "write", "o/api": "comment", "o/tickets": "comment" });
+  const merge = ProfileSchema.parse({
+    ...accessBase,
+    reviewer: { enabled: true, repos: ["o/app", "o/api"], autoMerge: "squash", autoMergeRepos: ["o/api"] },
+  });
+  expect(resolveAccess(merge)["o/api"]).toBe("write");
+  const explicit = ProfileSchema.parse({ ...accessBase, access: { "o/app": "write" } });
+  expect(resolveAccess(explicit)).toEqual({ "o/app": "write", "o/api": "read", "o/tickets": "read" });
+});
+
+test("access: the owner's spelling is kept and repos match without case", () => {
+  const p = ProfileSchema.parse({
+    ...accessBase,
+    vcs: { ...accessBase.vcs, repos: ["O/App", "o/api"] },
+    access: { "o/app": "write" },
+  });
+  expect(resolveAccess(p)).toEqual({ "O/App": "write", "o/api": "read", "o/tickets": "read" });
+});
+
+test("access: contradictions, typos and unknown levels are refused", () => {
+  const cases: [string, Record<string, unknown>, Record<string, unknown>, string][] = [
+    ["work needs write", { "o/app": "comment", "o/tickets": "comment" }, { work }, "o/app"],
+    ["work needs the tracker", { "o/app": "write" }, { work }, "o/tickets"],
+    [
+      "reviewer needs comment",
+      { "o/app": "read" },
+      { reviewer: { enabled: true, repos: ["o/app"] } },
+      "o/app",
+    ],
+    [
+      "auto-merge needs write",
+      { "o/app": "comment" },
+      { reviewer: { enabled: true, repos: ["o/app"], autoMerge: "squash", autoMergeRepos: ["o/app"] } },
+      "o/app",
+    ],
+    ["typo", { "o/ap": "write" }, {}, "o/ap"],
+    ["twice", { "o/app": "read", "O/App": "write" }, {}, "O/App"],
+    ["level", { "o/app": "admin" }, {}, "access"],
+  ];
+  for (const [what, access, extra, names] of cases) {
+    const r = ProfileSchema.safeParse({ ...accessBase, access, ...extra });
+    if (r.success) throw new Error(`${what}: accepted`);
+    const i = r.error.issues.find((x) => x.path[0] === "access");
+    expect(i, what).toBeDefined();
+    expect(`${i?.path.join(".")}: ${i?.message}`, what).toContain(names);
+  }
 });

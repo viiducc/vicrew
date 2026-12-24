@@ -79,7 +79,7 @@ const cfg = (reviewer: Record<string, unknown> = {}) =>
   ProfileSchema.parse({
     name: "t",
     tracker: { type: "github", repo: "o/t" },
-    vcs: { type: "github", repos: ["o/web"], integrationBranch: "develop" },
+    vcs: { type: "github", repos: ["o/web", "o/api"], integrationBranch: "develop" },
     language: "en",
     reviewer: {
       enabled: true,
@@ -113,6 +113,8 @@ function rig(
     failApprove?: boolean;
     reviewer?: Record<string, unknown>;
     diff?: string;
+    access?: Record<string, "read" | "comment" | "write">;
+    repos?: string[];
   } = {},
 ) {
   const store = new Store(":memory:");
@@ -137,7 +139,10 @@ function rig(
   };
   const notifier: Notifier = { send: async (t) => (sent.push(t), { ok: true }) };
   const deps = {
-    profile: cfg(o.reviewer),
+    profile: {
+      ...cfg({ ...(o.repos ? { repos: o.repos } : {}), ...o.reviewer }),
+      ...(o.access ? { access: o.access } : {}),
+    },
     store,
     runner,
     reviewer,
@@ -345,4 +350,23 @@ test("scope all: a fork PR is reviewed but never approved or merged", async () =
   }
   expect(has(r.cmds, "--approve", "3")).toBe(true);
   expect(has(r.cmds, "merge", "3", "--squash")).toBe(true);
+});
+
+test("access: a read repo gets no comment; the owner hears once and the other repo is still reviewed", async () => {
+  const r = rig({
+    prs: [pr(7)],
+    repos: ["o/web", "o/api"],
+    access: { "o/web": "read", "o/api": "comment" },
+  });
+  await runReviewTick(r.deps);
+  const commented = r.cmds
+    .filter((c) => c[1] === "pr" && c[2] === "comment")
+    .map((c) => c[c.indexOf("--repo") + 1]);
+  expect(commented).toEqual(["o/api"]);
+  expect(r.store.eventsBetween(0, Number.MAX_SAFE_INTEGER).some((e) => e.kind === "guard_denied")).toBe(true);
+  expect(r.sent.filter((t) => t.includes("o/web")).length).toBe(1);
+  const calls = r.calls();
+  await runReviewTick(r.deps);
+  expect(r.calls()).toBe(calls); // handled commits are not reviewed again
+  expect(r.sent.filter((t) => t.includes("o/web")).length).toBe(1);
 });

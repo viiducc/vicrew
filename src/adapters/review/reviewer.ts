@@ -1,3 +1,4 @@
+import { AccessDenied, resolveAccess, withAccess } from "../../core/access";
 import type { Profile } from "../../core/config";
 import type { Store } from "../../core/state";
 import { renderAlert, renderReviewResult } from "../../core/templates";
@@ -77,7 +78,15 @@ export async function runReviewTick(d: ReviewDeps): Promise<void> {
   const cfg = p.reviewer;
   if (!cfg.enabled || cfg.repos.length === 0) return; // never review anything that was not named explicitly
   const lang = p.language;
-  const run0 = d.runner;
+  const run0 = withAccess(d.runner, {
+    table: resolveAccess(p),
+    onDenied: (cmd, v) =>
+      d.store.addEvent({
+        ts: d.now(),
+        kind: "guard_denied",
+        detail: `${v.rule}: ${cmd.join(" ").slice(0, 200)}`,
+      }),
+  });
   const run: Runner = async (cmd, o) => {
     const v = checkReviewerCommand(cmd, { autoMerge: cfg.autoMerge === "squash" });
     if (!v.allow) throw new Error(`reviewer guard blocked: ${v.reason}`);
@@ -195,7 +204,31 @@ export async function runReviewTick(d: ReviewDeps): Promise<void> {
         lang,
         ...(reason ? { reason } : {}),
       });
-      await run(["gh", "pr", "comment", n, "--repo", repo, "--body", comment], { timeoutMs: 60_000 });
+      try {
+        await run(["gh", "pr", "comment", n, "--repo", repo, "--body", comment], { timeoutMs: 60_000 });
+      } catch (e) {
+        if (!(e instanceof AccessDenied)) throw e;
+        // this crew may not comment here: leave the commit alone until a new one arrives, and tell the owner once
+        d.log(`review: ${repo} #${n} not posted: ${e.reason}`);
+        d.store.setKv(doneKey, pr.headRefOid);
+        d.visual.setState("reviewer", "blocked", `${repo} #${n}`);
+        await d.notifier.send(
+          renderAlert(
+            {
+              what:
+                lang === "vi"
+                  ? `Không được phép bình luận trên ${repo} #${n}: ${e.reason}.`
+                  : `Not allowed to comment on ${repo} #${n}: ${e.reason}.`,
+              action:
+                lang === "vi"
+                  ? "Nâng quyền của repo trong access nếu muốn review; commit này không được review lại."
+                  : "Raise the repo's level in access to review it; this commit is not reviewed again.",
+            },
+            lang,
+          ),
+        );
+        continue;
+      }
       d.store.setKv(doneKey, pr.headRefOid);
 
       if (verdict === "pass" && cfg.approve && !fork) {

@@ -40,6 +40,7 @@ function rig(
     scan?: "pass" | "fail" | "incomplete" | "off";
     wake?: boolean;
     prsOverride?: PrSource;
+    pushUrl?: string;
   } = {},
 ) {
   const store = new Store(":memory:");
@@ -51,6 +52,8 @@ function rig(
   const runner: Runner = async (cmd) => {
     cmds.push(cmd.join(" "));
     cmdsRaw.push(cmd);
+    if (cmd.includes("get-url"))
+      return { code: 0, stdout: `${o.pushUrl ?? "git@github.com:o/web.git"}\n`, stderr: "" };
     const isCheck = cmd[0] === "bun" && cmd[1] === "test";
     if (cmd[0] === "bunx")
       return { code: o.verifyFail ? 1 : 0, stdout: "", stderr: o.verifyFail ? "cart total mismatch" : "" };
@@ -440,4 +443,13 @@ test("a merged PR still finishes when gh api user fails", async () => {
   seedJob(r.store);
   await runWorkTick(deps);
   expect(r.store.getKv("work:job")).toBeFalsy();
+});
+
+test("access: a checkout that points at another repo is never pushed; the job goes to the owner", async () => {
+  const r = rig({ items: [item(51)], pushUrl: "git@github.com:o/api.git" });
+  await runWorkTick(r.deps);
+  expect(r.cmds.some((c) => c.startsWith("git push"))).toBe(false);
+  expect(r.store.eventsBetween(0, Number.MAX_SAFE_INTEGER).some((e) => e.kind === "guard_denied")).toBe(true);
+  expect(r.sent.some((t) => t.includes("repo-access"))).toBe(true);
+  expect(r.store.getKv("work:job")).toBe("");
 });
