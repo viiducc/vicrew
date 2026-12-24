@@ -1,6 +1,11 @@
 import { dirname, join } from "node:path";
 import type { Notifier } from "../adapters/notify/types";
-import { classifyReview, type ReviewVerdict, trustedComments } from "../adapters/review/classify";
+import {
+  classifyReview,
+  isChatReply,
+  type ReviewVerdict,
+  trustedComments,
+} from "../adapters/review/classify";
 import type { Item, Tracker } from "../adapters/tracker/types";
 import type { PrInfo, PrSource } from "../adapters/vcs/prs";
 import type { Visual } from "../adapters/visual/types";
@@ -75,6 +80,10 @@ export function readJob(store: Store): Job | undefined {
   const raw = store.getKv("work:job");
   return raw ? (JSON.parse(raw) as Job) : undefined;
 }
+
+const dayKey = (now: number) => `work:day:${new Date(now).toISOString().slice(0, 10)}`;
+/** Tickets started on the day of `now`, counted against `work.maxJobsPerDay`. */
+export const jobsToday = (store: Store, now: number): number => Number(store.getKv(dayKey(now)) ?? "0");
 
 export function guardedRunner(runner: Runner, opts: GuardOpts, store: Store, now: () => number): Runner {
   return async (cmd, o) => {
@@ -240,7 +249,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
             pr.state === "open" ? trustedComments(all, [await d.prs.viewer(), ...w.review.authors]) : [];
           const seen = new Set(comments);
           for (const x of all) {
-            if (seen.has(x)) continue;
+            if (seen.has(x) || isChatReply(x.body)) continue;
             const who = x.author ?? "an unknown author";
             const key = w.review.marker
               ? `work:ignored:${j.repo}#${pr.number}:${x.createdAt}:${who}`
@@ -469,8 +478,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
     }
     state("planner", "working", "looking for work");
     const skip = JSON.parse(d.store.getKv("work:skip") || "[]") as string[];
-    const dayKey = `work:day:${new Date(d.now()).toISOString().slice(0, 10)}`;
-    if (Number(d.store.getKv(dayKey) ?? "0") >= w.maxJobsPerDay) {
+    if (jobsToday(d.store, d.now()) >= w.maxJobsPerDay) {
       state("planner", "idle", "daily limit reached");
       return;
     }
@@ -572,10 +580,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
       endJob(id);
       return undefined;
     }
-    d.store.setKv(
-      `work:day:${new Date(d.now()).toISOString().slice(0, 10)}`,
-      String(Number(d.store.getKv(`work:day:${new Date(d.now()).toISOString().slice(0, 10)}`) ?? "0") + 1),
-    );
+    d.store.setKv(dayKey(d.now()), String(jobsToday(d.store, d.now()) + 1));
     saveJob(base);
     await say(renderTicketUpdate({ id: `#${id}`, title: item.title, state: "started", url: item.url }, lang));
     return base;

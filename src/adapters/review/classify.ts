@@ -11,10 +11,13 @@ export const DEFAULT_PATTERNS: Patterns = {
 /** A login for comparing: lower case, without the [bot] suffix. */
 export const loginKey = (l: string) => l.toLowerCase().replace(/\[bot\]$/, "");
 
-/** Keeps only comments whose author is one of `logins` (case and the [bot] suffix ignored). */
+/** A comment the owner wrote through chat: posted by vicrew, but never a review verdict. */
+export const isChatReply = (body: string) => body.includes("<!-- vicrew-reply:");
+
+/** Keeps only comments whose author is one of `logins` (case and the [bot] suffix ignored) and that are no chat replies. */
 export function trustedComments(comments: Comment[], logins: string[]): Comment[] {
   const ok = new Set(logins.map(loginKey));
-  return comments.filter((c) => c.author !== undefined && ok.has(loginKey(c.author)));
+  return comments.filter((c) => c.author !== undefined && ok.has(loginKey(c.author)) && !isChatReply(c.body));
 }
 
 export function classifyReview(

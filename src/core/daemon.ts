@@ -64,6 +64,8 @@ export type DaemonDeps = {
   reviewEveryTicks?: number;
   events?: () => Promise<void>;
   eventsEveryTicks?: number;
+  /** Listens to the chats until the signal aborts, next to every other job. */
+  chat?: (signal: AbortSignal) => Promise<void>;
 };
 
 const TICK_MS = 60_000;
@@ -148,6 +150,12 @@ export async function runDaemon(d: DaemonDeps): Promise<void> {
       }
     }
   };
+
+  const chatStop = new AbortController();
+  d.signal?.addEventListener("abort", () => chatStop.abort());
+  void d
+    .chat?.(chatStop.signal)
+    .catch((e) => log(`chat stopped: ${e instanceof Error ? e.message : String(e)}`));
 
   for (let tick = 0; !d.signal?.aborted; tick++) {
     for (const lane of lanes) {

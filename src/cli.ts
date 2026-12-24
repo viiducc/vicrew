@@ -11,9 +11,11 @@ import { formatSuggestions, suggestCi } from "./adapters/scan/suggest";
 import { chooseVisual } from "./adapters/visual/choose";
 import { installOffice } from "./adapters/visual/office";
 import { runAccess } from "./core/access-command";
+import { serialWrites } from "./core/chat/actions";
+import { listen } from "./core/chat/listen";
 import { runDoctor, runReport } from "./core/commands";
 import { compose } from "./core/compose";
-import { composeEvents, composeReview, composeWork } from "./core/compose-work";
+import { composeChat, composeEvents, composeReview, composeWork } from "./core/compose-work";
 import { CHANNEL_SECRETS, eventRepos, loadProfile, loadSecrets } from "./core/config";
 import { acquireLock, releaseLock, runDaemon } from "./core/daemon";
 import { forgetUnwatched, runEventsTick } from "./core/events/tick";
@@ -300,6 +302,7 @@ export async function main(argv: string[]): Promise<number> {
     process.once("exit", release);
     for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => process.exit(0));
     forgetUnwatched(c.store, profile.events.enabled ? eventRepos(profile) : []);
+    const runner = serialWrites(bunRunner); // shared, so jobs side by side never write to GitHub at once
     await runDaemon({
       profile,
       store: c.store,
@@ -315,6 +318,7 @@ export async function main(argv: string[]): Promise<number> {
                   dir,
                   chooseVisual({ isTTY: Boolean(process.stdout.isTTY), env: process.env }),
                   console.log,
+                  runner,
                 ),
               ),
             workEveryTicks: Math.max(1, Math.round(profile.work.pollSeconds / 60)),
@@ -329,6 +333,7 @@ export async function main(argv: string[]): Promise<number> {
                   c,
                   chooseVisual({ isTTY: Boolean(process.stdout.isTTY), env: process.env }),
                   console.log,
+                  runner,
                 ),
               ),
             reviewEveryTicks: Math.max(1, Math.round(profile.reviewer.pollSeconds / 60)),
@@ -338,6 +343,15 @@ export async function main(argv: string[]): Promise<number> {
         ? {
             events: () => runEventsTick(composeEvents(profile, c, console.log)),
             eventsEveryTicks: Math.max(1, Math.round(profile.events.pollSeconds / 60)),
+          }
+        : {}),
+      ...(profile.chat.enabled
+        ? {
+            chat: (signal) =>
+              listen(
+                composeChat(profile, c, () => loadProfile(configPath), console.log, runner),
+                signal,
+              ),
           }
         : {}),
       sendReport: async () => {

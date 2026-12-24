@@ -67,6 +67,15 @@ test("trustedComments matches logins without case or the [bot] suffix, and drops
   expect(trustedComments([by("x")], [])).toEqual([]);
 });
 
+test("the owner's own reply from chat is not a verdict, whatever it says", () => {
+  const reply = {
+    body: "BLOCK, see below\n\n<!-- vicrew-reply:0123456789ab -->",
+    createdAt: "2026-01-02T00:00:00Z",
+    author: "crew",
+  };
+  expect(classifyReview(trustedComments([reply], ["crew"]), {}).verdict).toBe("none");
+});
+
 test("classifyReview returns the body the verdict came from", () => {
   const r = classifyReview([c("<!-- review-bot -->\nBLOCK: x", "2026-01-02T00:00:00Z")], o);
   expect(r.body).toBe("<!-- review-bot -->\nBLOCK: x");

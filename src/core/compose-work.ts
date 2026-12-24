@@ -6,6 +6,7 @@ import { GithubPrSource } from "../adapters/vcs/prs";
 import type { Visual } from "../adapters/visual/types";
 import { ClaudeWorker } from "../adapters/worker/claude";
 import { bunRunner, type Runner } from "../util/exec";
+import type { ChatDeps } from "./chat/actions";
 import { Cards } from "./chat/cards";
 import type { Composed } from "./compose";
 import type { Profile } from "./config";
@@ -85,6 +86,25 @@ export function composeEvents(
     channels: c.channels,
     cards: new Cards(c.store, Date.now),
     summarizer: new ClaudeSummarizer(runner, { model: profile.events.summaryModel }),
+    now: Date.now,
+    log,
+  };
+}
+
+export function composeChat(
+  profile: Profile,
+  c: Composed,
+  readProfile: () => Profile,
+  log: (m: string) => void,
+  runner: Runner = bunRunner,
+): ChatDeps {
+  return {
+    profile: readProfile,
+    lang: profile.language,
+    store: c.store,
+    cards: new Cards(c.store, Date.now),
+    channels: c.channels,
+    runner,
     now: Date.now,
     log,
   };

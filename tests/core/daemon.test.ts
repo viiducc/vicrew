@@ -27,6 +27,7 @@ function harness(
     workEveryTicks?: number;
     review?: () => Promise<void>;
     events?: () => Promise<void>;
+    chat?: (signal: AbortSignal) => Promise<void>;
     onLastTick?: () => void;
     logs?: string[];
   } = {},
@@ -61,6 +62,7 @@ function harness(
       ...(o.work ? { work: o.work, workEveryTicks: o.workEveryTicks ?? 1 } : {}),
       ...(o.review ? { review: o.review, reviewEveryTicks: 1 } : {}),
       ...(o.events ? { events: o.events } : {}),
+      ...(o.chat ? { chat: o.chat } : {}),
     });
   return { run, store, dir };
 }
@@ -269,4 +271,26 @@ test("a failing job is logged by name and runs again", async () => {
   }).run();
   expect(n).toBe(2);
   expect(logs.filter((l) => l.includes("events") && l.includes("boom"))).toHaveLength(2);
+});
+
+test("the chat listens from the start, also during a long job, and stops with the daemon", async () => {
+  let release = () => {};
+  const seen: string[] = [];
+  const h = harness(vn(12, 9, 0), async () => {}, {
+    work: () =>
+      new Promise<void>((r) => {
+        release = r;
+      }),
+    chat: (signal) =>
+      new Promise<void>((_, reject) => {
+        seen.push("start");
+        signal.addEventListener("abort", () => {
+          seen.push("stop");
+          reject(new Error("over"));
+        });
+      }),
+    onLastTick: () => release(),
+  });
+  await h.run();
+  expect(seen).toEqual(["start", "stop"]);
 });
