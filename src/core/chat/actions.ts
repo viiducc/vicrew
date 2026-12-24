@@ -190,7 +190,8 @@ async function perform(
   if (a.kind === "ignore") return { state: "done", result: vi ? "Đã bỏ qua" : "Ignored" };
   if (a.kind === "ask") {
     const q = { channel: from.channel, text: a.text ?? "", card, replyTo: from.messageRef };
-    return { state: (await d.answer?.(q)) ? "done" : "open" };
+    if (!(await d.answer?.(q))) return { state: "open" };
+    return { state: "done", result: vi ? "💬 Đã hỏi bot" : "💬 Asked the bot" };
   }
   let p: Profile;
   try {

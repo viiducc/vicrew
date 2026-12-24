@@ -35,6 +35,7 @@ function rig() {
   const shown: { card: Card; replyTo?: string }[] = [];
   const prompts: string[] = [];
   const logs: string[] = [];
+  const updated: Card[] = [];
   const runner: Runner = async (cmd) => {
     cmds.push(cmd);
     const comments = Array.from({ length: 25 }, (_, i) => ({
@@ -60,7 +61,7 @@ function rig() {
       shown.push({ card, ...(o?.replyTo ? { replyTo: o.replyTo } : {}) });
       return { ok: true, messageRef: `b${++n}` };
     },
-    updateCard: async () => {},
+    updateCard: async (_, c) => void updated.push(c),
   };
   const deps: AnswerDeps = {
     profile: () => profileWith(),
@@ -121,7 +122,7 @@ function rig() {
     return runAction(d, { channel: "discord", messageRef: `b${n}`, actionId: b?.id ?? "" });
   };
   const posts = () => cmds.filter((c) => c[2] === "comment");
-  return { d, st, store, cards, cmds, posts, shown, prompts, logs, eventCard, text, tap };
+  return { d, st, store, cards, cmds, posts, shown, prompts, logs, updated, eventCard, text, tap };
 }
 const labels = (c?: { card: Card }) => c?.card.buttons.map((b) => b.label);
 
@@ -153,6 +154,7 @@ test("Ask the bot answers about that thread and posts nothing", async () => {
   expect(r.prompts[0]).not.toContain("comment 4.");
   expect(r.shown.at(-1)?.card.text).toBe("All good.");
   expect(labels(r.shown.at(-1))).toEqual(["Reply"]);
+  expect(r.updated.at(-1)?.foot).toBe("💬 Asked the bot"); // the question no longer looks like it waits
 });
 
 test("a long text is shown shortened, with how much will be posted", async () => {
