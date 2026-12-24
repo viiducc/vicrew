@@ -101,57 +101,56 @@ const KEYWORDS = new Set([
   "esac",
   "select",
   "function",
-  "{",
-  "}",
-  "!",
-  "[[",
   "coproc",
 ]);
 const isEnvAssign = (t: string) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(t);
 const baseName = (t: string | undefined) => (t ?? "").split("/").pop() ?? "";
+const TRAILING_REDIRECT = /(?:\s+(?:2>&1|>\/dev\/null|2>\/dev\/null))+\s*$/;
 
-/**
- * True when a line holds something a plain parse cannot judge (background `&`, subshells, substitutions,
- * backslashes, keywords, eval, quotes joined inside a word, an open quote) AND it mentions gh or git.
- */
-function isUnclear(line: string): boolean {
-  if (!/(^|[^A-Za-z0-9_-])(gh|git)($|[^A-Za-z0-9_-])/.test(line.replace(/["'\\]/g, ""))) return false;
+/** Plain word characters, spaces and whole quoted strings only; `--flag="a b"` is the one joined-quote form. */
+function isPlain(seg: string): boolean {
   let q: string | null = null;
-  let word = 0;
-  let prev = "";
-  let afterClose = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i] as string;
-    const next = line[i + 1] ?? "";
+  let word = "";
+  for (let i = 0; i < seg.length; i++) {
+    const ch = seg[i] as string;
     if (q) {
       if (ch === q) {
         q = null;
-        afterClose = true;
-      } else if (ch === "\\" || (q === '"' && (ch === "`" || (ch === "$" && next === "(")))) return true;
-      prev = ch;
-      continue;
-    }
-    if (ch === "\\" || ch === "`" || ch === "(" || ch === ")") return true;
-    if (ch === "&" && next !== "&" && next !== ">" && prev !== "&" && prev !== ">" && prev !== "<")
-      return true;
-    if (ch === '"' || ch === "'") {
-      if (afterClose || (word > 0 && prev !== "=")) return true;
+        if (i + 1 < seg.length && !/\s/.test(seg[i + 1] as string)) return false;
+      } else if (q === '"' && (ch === "$" || ch === "`")) return false;
+    } else if (ch === '"' || ch === "'") {
+      if (word && !/^--?[\w-]+=$/.test(word)) return false;
       q = ch;
-      word++;
-    } else if (/[\s;&|<>]/.test(ch)) {
-      word = 0;
-      afterClose = false;
-    } else {
-      if (afterClose) return true;
-      word++;
-    }
-    prev = ch;
+    } else if (/\s/.test(ch)) word = "";
+    else if (/[\w./:=@%+,~-]/.test(ch)) word += ch;
+    else return false;
   }
-  if (q) return true;
-  for (const seg of splitSegments(line).map(tokenize)) {
-    const first = seg.find((t) => !isEnvAssign(t));
+  return q === null;
+}
+
+/**
+ * A line that mentions gh or git is judged only when it is plain: words, whole quoted strings and the
+ * separators ; && || | newline, with 2>&1 / >/dev/null / 2>/dev/null only at the end of a command.
+ * Anything else (substitution, subshell, background, other redirection, comment, backslash, keyword,
+ * eval/source, a shell without -c, env -S, joined or open quotes) is unclear. A line that names neither
+ * gh nor git keeps today's behaviour.
+ */
+function isUnclear(line: string): boolean {
+  const bare = line.replace(/\\\n/g, "").replace(/["'\\]/g, "");
+  if (!/(^|[^A-Za-z0-9_-])(gh|git)($|[^A-Za-z0-9_-])/.test(bare)) return false;
+  if (line.includes("\\")) return true;
+  for (const seg of splitSegments(line)) {
+    const body = seg.replace(TRAILING_REDIRECT, "");
+    if (!isPlain(body)) return true;
+    const toks = tokenize(body);
+    const first = toks.find((t) => !isEnvAssign(t));
     if (first !== undefined && KEYWORDS.has(first)) return true;
-    if (seg.some((t) => t === "{" || t === "}" || baseName(t) === "eval")) return true;
+    if (
+      toks.some((t) => ["eval", "source", ".", "-S"].includes(baseName(t)) || t.startsWith("--split-string"))
+    )
+      return true;
+    const runsShell = toks.some((t) => SHELLS.has(baseName(t)));
+    if (runsShell && !toks.some((t) => /^-[A-Za-z]*c[A-Za-z]*$/.test(t))) return true;
   }
   return false;
 }
@@ -259,7 +258,7 @@ function checkGh(args: string[], o: GuardOpts): Verdict {
   };
   if (grp === "release") return deny("no-deploy", "releasing is done by the owner only");
   if (grp === "workflow") return deny("no-deploy", "running workflows may deploy; owner only");
-  if (grp === "api") return checkGhApi([sub, ...rest].filter(Boolean));
+  if (grp === "api") return checkGhApi(args.slice(1));
   if (grp === "pr") {
     if (sub === "merge") return deny("no-merge", "merging is done by the owner only");
     if (["view", "list", "diff", "checks", "status", "comment", "checkout"].includes(sub)) return ALLOW;
@@ -327,10 +326,9 @@ function unwrap(argv0: string[]): string[][] | undefined {
   if (SHELLS.has(bin)) {
     const ci = argv.findIndex((t, i) => i > 0 && /^-[A-Za-z]*c[A-Za-z]*$/.test(t));
     if (ci > 0) {
-      // every later non-flag word is judged as a script: stricter, never looser
+      // every later word is judged as a script: stricter, never looser
       const out: string[][] = [];
       for (const t of argv.slice(ci + 1)) {
-        if (t.startsWith("-")) continue;
         const r = simpleCommands(t);
         if (!r) return undefined;
         out.push(...r);

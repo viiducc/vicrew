@@ -99,3 +99,20 @@ test("fix r1: gh api targets", () => {
   expect(need("gh api --hostname ghe.example.com repos/o/a/issues/1/comments -f body=x").repos).toEqual([]);
   expect(need("gh api --bogus repos/o/a")).toEqual({ level: "write", repos: [] });
 });
+
+test("fix r2: a flag that may take a value hides the target", () => {
+  for (const s of [
+    "gh pr create --base develop -r --repo=o/app",
+    "gh issue create -a --repo=o/app",
+    "gh issue create -m --repo=o/app",
+    "gh pr close 1 --comment --repo=o/app",
+    "gh pr close 1 -c --repo=o/app",
+    "gh pr create --base develop --repo o/app -dR o/api",
+    "gh pr review 1 --repo o/app -aR o/api",
+    "gh pr create --base develop --repo o/app --milestone -b --repo=o/api",
+  ])
+    expect(need(s).repos).toEqual([]);
+  expect(need("gh pr review 1 --repo o/a --approve").repos).toEqual(["o/a"]);
+  expect(need("gh pr review 1 --approve --repo o/a").repos).toEqual(["o/a"]);
+  expect(need("gh pr comment 1 -bRelease --repo o/a").repos).toEqual(["o/a"]);
+});

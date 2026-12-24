@@ -85,7 +85,6 @@ function ghLevel(grp: string, sub: string): AccessLevel {
 const BOOL_FLAGS = new Set([
   "--approve",
   "--request-changes",
-  "--comment",
   "--squash",
   "--merge",
   "--rebase",
@@ -102,9 +101,8 @@ const BOOL_FLAGS = new Set([
   "--no-maintainer-edit",
   "--help",
 ]);
-const BOOL_SHORT = "arsmdwfyc"; // letters of known boolean short flags
-const isBoolFlag = (a: string) =>
-  a.startsWith("--") ? BOOL_FLAGS.has(a) : [...a.slice(1)].every((c) => BOOL_SHORT.includes(c));
+// short flags are never assumed boolean: -r, -a, -m and -c take values in some subcommands
+const isBoolFlag = (a: string) => BOOL_FLAGS.has(a);
 
 /** Repos a `gh` call names: --repo/-R values, plus GitHub URLs among its non-text arguments. */
 function ghRepos(args: string[]): string[] {
@@ -127,6 +125,8 @@ function ghRepos(args: string[]): string[] {
       name = a.slice(0, 2);
       val = a.slice(2);
     }
+    if (!a.startsWith("--") && a.length > 2 && a.indexOf("R") > 1 && !TEXT_FLAGS.has(a.slice(0, 2)))
+      return []; // -dR o/x
     if (REPO_FLAGS.includes(name)) {
       if (wasPending) return []; // it may be the value of the flag before it, not a target
       explicit = true;
@@ -134,7 +134,10 @@ function ghRepos(args: string[]): string[] {
       if (!repo) return []; // a --repo we cannot read means the target is unknown
       repos.add(repo);
     } else if (TEXT_FLAGS.has(name)) {
-      if (val === undefined) i++; // the value is free text: never a target
+      if (val === undefined) {
+        if (wasPending) return []; // we cannot tell whether this flag is the earlier flag's value
+        i++; // the value is free text: never a target
+      }
     } else if (a.startsWith("-") && !a.includes("=") && !isBoolFlag(a)) {
       pending = true;
     } else if (/^(?:https?:\/\/|git@|ssh:\/\/|github\.com\/)/i.test(a)) {

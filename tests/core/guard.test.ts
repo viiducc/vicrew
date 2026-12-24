@@ -134,7 +134,7 @@ test("fix r1: assignments and option values that look like programs cannot hide 
   no("env PATH=/opt/git gh pr merge 3", "no-merge");
   no("sudo -u git gh pr merge 3", "no-merge");
   no("sudo -u git git push origin develop", "protected-branch");
-  no("sudo -u bash gh pr merge 3", "no-merge");
+  no("sudo -u bash gh pr merge 3"); // a shell without -c is unclear
   no("xargs -I git gh pr merge git", "no-merge");
   no("GH_TOKEN=x gh pr merge 3", "no-merge");
   no("FOO=1 git push origin main", "protected-branch");
@@ -213,4 +213,58 @@ test("fix r1: gh api flags are parsed letter by letter", () => {
   expect(parseGhApi(["--hostname", "ghe.example.com", "repos/o/r"]).path).toBe("");
   expect(parseGhApi(["--hostname=github.com", "repos/o/r"]).path).toBe("repos/o/r");
   expect(parseGhApi(["-i", "--paginate", "repos/o/r"])).toEqual({ method: "GET", path: "repos/o/r" });
+});
+
+test("fix r2: only plain lines that mention gh or git are judged", () => {
+  for (const c of [
+    "2>/dev/null gh pr merge 3",
+    "{gh,pr,merge,3}",
+    "g=gh; $g pr merge 3",
+    "bash <<< 'gh pr merge 3'",
+    "echo 'gh pr merge 3' | bash",
+    "env -S 'gh pr merge 3'",
+    "fish --command 'gh pr merge 3'",
+    "g\\\nh pr merge 3",
+    "# it's\ngh pr merge 3 '",
+    'echo "$HOME" && git push origin main',
+    "source x.sh && git status",
+    ". ./x.sh && git status",
+    "git status 2>/dev/null && gh pr view 1 > out.txt",
+    "gh pr view 1 # comment",
+  ])
+    no(c, "unclear-command");
+  no("bash -c -- '-x; gh pr merge 3'", "no-merge");
+  no("bash -c -- '-x; git push origin main'", "protected-branch");
+  expect(simpleCommands("bash -c -- '-x; gh pr merge 3'")?.some((c) => c[0] === "gh")).toBe(true);
+});
+
+test("fix r2: plain lines stay allowed", () => {
+  ok("bun test 2>&1 | tail -5");
+  ok("gh pr view 1 --repo o/a 2>/dev/null");
+  ok("git status && git diff");
+  ok("gh pr comment 1 --repo o/a --body='hello there'");
+  ok('gh pr comment 1 --repo o/a --body="hello there"');
+  ok("gh pr comment 1 --repo o/a --body 'costs $5 {x}'");
+  ok("git status >/dev/null");
+});
+
+test("fix r2: an argv array may hold shell characters as plain text", () => {
+  ok([
+    "gh",
+    "pr",
+    "create",
+    "--repo",
+    "o/a",
+    "--base",
+    "develop",
+    "--title",
+    "fix $x {a} `b`",
+    "--body",
+    "run `gh pr merge` & (more)",
+  ]);
+});
+
+test("fix r2: empty arguments do not shift gh api flags", () => {
+  no("gh api -q '' -XDELETE repos/o/r", "gh-write");
+  no("gh api -H '' --method=DELETE repos/o/r", "gh-write");
 });
