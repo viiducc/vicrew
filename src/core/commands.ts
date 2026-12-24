@@ -4,7 +4,7 @@ import type { Notifier } from "../adapters/notify/types";
 import type { Runner } from "../util/exec";
 import { checkAccess, renderAccess, resolveAccess } from "./access";
 import { DERIVED_NOTE } from "./access-command";
-import { eventRepos, loadProfile, loadSecrets, type Profile } from "./config";
+import { CHANNEL_SECRETS, eventRepos, loadProfile, loadSecrets, type Profile } from "./config";
 import { type GenerateDeps, generateReport } from "./generate";
 import { checkCommand, redactUrls, tokenize } from "./guard";
 import { Store } from "./state";
@@ -30,8 +30,6 @@ export type DoctorDeps = {
   fetch: typeof fetch;
 };
 
-const REQUIRED_SECRETS = ["ZALO_BOT_TOKEN", "ZALO_CHAT_ID"];
-
 export async function runDoctor(d: DoctorDeps): Promise<{ ok: boolean; lines: string[] }> {
   const lines: string[] = [];
   let ok = true;
@@ -52,11 +50,12 @@ export async function runDoctor(d: DoctorDeps): Promise<{ ok: boolean; lines: st
     }
   }
 
+  const channels = profile?.notify.channels ?? ["zalo"];
   if (!existsSync(d.secretsPath)) {
     fail(`secrets file not found at ${d.secretsPath} — run \`vicrew setup\``);
   } else {
     const secrets = loadSecrets(d.secretsPath);
-    for (const k of REQUIRED_SECRETS) {
+    for (const k of channels.flatMap((c) => CHANNEL_SECRETS[c])) {
       if (secrets[k]) pass(`secret ${k} present`);
       else fail(`secret ${k} missing in ${d.secretsPath} — run \`vicrew setup\``);
     }
@@ -106,11 +105,13 @@ export async function runDoctor(d: DoctorDeps): Promise<{ ok: boolean; lines: st
       }
   }
 
-  try {
-    await d.fetch("https://bot-api.zaloplatforms.com/", { signal: AbortSignal.timeout(8000) });
-    pass("Zalo API reachable");
-  } catch {
-    fail("Zalo API not reachable — check your network");
+  if (channels.includes("zalo")) {
+    try {
+      await d.fetch("https://bot-api.zaloplatforms.com/", { signal: AbortSignal.timeout(8000) });
+      pass("Zalo API reachable");
+    } catch {
+      fail("Zalo API not reachable — check your network");
+    }
   }
 
   if (!existsSync(d.dir)) {

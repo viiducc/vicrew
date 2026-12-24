@@ -20,7 +20,7 @@ const profile = {
   timezone: "Asia/Ho_Chi_Minh",
   language: "vi",
   report: { time: "07:00" },
-  notify: { type: "zalo", dailyCap: 20 },
+  notify: { channels: ["zalo"], dailyCap: 20 },
   tracker: { type: "github", repo: "o/r" },
   vcs: { type: "github", repos: ["o/r"], integrationBranch: "develop" },
 } as Profile;
@@ -303,6 +303,36 @@ test("events go to the chat itself, not through the shared daily cap", () => {
   const { dir } = eventsHome();
   const p = loadProfile(join(dir, "vicrew.config.json"));
   const c = compose(p, {}, dir);
-  expect(composeEvents(p, c, () => {}).channel).toBe(c.channel);
-  expect(c.channel).not.toBeInstanceOf(GuardedNotifier);
+  expect(c.channels.map((x) => x.name)).toEqual(["zalo"]);
+  expect(c.channels[0]).not.toBeInstanceOf(GuardedNotifier);
+  expect(composeEvents(p, c, () => {}).channel).not.toBe(c.notifier);
+});
+
+test("run and doctor ask only for the secrets of the channels in use", async () => {
+  const { home, dir } = eventsHome();
+  const file = join(dir, "vicrew.config.json");
+  writeFileSync(
+    file,
+    JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), notify: { channels: ["discord"] } }),
+  );
+  writeFileSync(join(dir, "secrets.env"), "DISCORD_BOT_TOKEN=x\n");
+  const r = await runCli(["run", "--profile", "p"], home);
+  expect(r.code).toBe(78);
+  expect(r.err).toContain("DISCORD_OWNER_ID, DISCORD_CHANNEL_ID");
+  expect(r.err).not.toContain("ZALO");
+  const asked: string[] = [];
+  const d = await runDoctor({
+    configPath: file,
+    secretsPath: join(dir, "secrets.env"),
+    dir,
+    runner: async () => ({ code: 0, stdout: "ok", stderr: "" }),
+    fetch: (async (u: string) => {
+      asked.push(String(u));
+      return new Response("{}");
+    }) as unknown as typeof fetch,
+  });
+  const out = d.lines.join("\n");
+  expect(out).toContain("DISCORD_OWNER_ID missing");
+  expect(out).not.toContain("ZALO");
+  expect(asked.filter((u) => u.includes("zalo"))).toEqual([]);
 });

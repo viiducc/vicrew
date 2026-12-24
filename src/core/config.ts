@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
+import type { ChannelName } from "../adapters/notify/types";
 import { atLeast, levelOf, repoKey } from "./access";
 
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "must be HH:MM");
@@ -25,8 +26,23 @@ const BaseProfile = z.object({
   language: z.enum(["vi", "en"]).default("vi"),
   report: z.object({ time: hhmm.default("07:00") }).default({ time: "07:00" }),
   notify: z
-    .object({ type: z.literal("zalo").default("zalo"), dailyCap: z.number().int().positive().default(20) })
-    .default({ type: "zalo", dailyCap: 20 }),
+    .object({
+      type: z.literal("zalo").optional(), // how profiles named their only channel before `channels`
+      channels: z
+        .array(z.enum(["zalo", "discord"]))
+        .min(1)
+        .refine((xs) => new Set(xs).size === xs.length, "each channel may be listed once")
+        .default(["zalo"]),
+      dailyCap: z.number().int().positive().default(20),
+    })
+    .default({ channels: ["zalo"], dailyCap: 20 }),
+  chat: z
+    .object({
+      enabled: z.boolean().default(false),
+      maxPerDay: z.number().int().positive().default(50),
+      model: z.string().min(1).default("sonnet"),
+    })
+    .default({ enabled: false, maxPerDay: 50, model: "sonnet" }),
   tracker: z.object({
     type: z.literal("github"),
     repo: z.string().min(1),
@@ -144,11 +160,11 @@ const BaseProfile = z.object({
       enabled: z.boolean().default(false),
       pollSeconds: z.number().int().min(60).default(120),
       repos: z.array(z.string().min(1)).min(1).optional(),
-      dailyCap: z.number().int().positive().default(30),
+      dailyCap: z.number().int().positive().optional(),
       ignoreAuthors: z.array(z.string().min(1)).default([]),
       summaryModel: z.string().min(1).default("haiku"),
     })
-    .default({ enabled: false, pollSeconds: 120, dailyCap: 30, ignoreAuthors: [], summaryModel: "haiku" }),
+    .default({ enabled: false, pollSeconds: 120, ignoreAuthors: [], summaryModel: "haiku" }),
   access: z.record(z.string().min(1), z.enum(["read", "comment", "write"])).optional(),
 });
 
@@ -219,6 +235,16 @@ export type Profile = z.infer<typeof ProfileSchema>;
 export function eventRepos(p: Profile): string[] {
   const all = p.events.repos ?? [p.tracker.repo, ...p.vcs.repos];
   return all.filter((r, i) => all.findIndex((x) => repoKey(x) === repoKey(r)) === i);
+}
+
+export const CHANNEL_SECRETS: Record<ChannelName, string[]> = {
+  zalo: ["ZALO_BOT_TOKEN", "ZALO_CHAT_ID"],
+  discord: ["DISCORD_BOT_TOKEN", "DISCORD_OWNER_ID", "DISCORD_CHANNEL_ID"],
+};
+
+/** Event messages per day. Zalo counts every message against a monthly quota, so it gets fewer. */
+export function eventDailyCap(p: Profile): number {
+  return p.events.dailyCap ?? (p.notify.channels.includes("zalo") ? 30 : 100);
 }
 
 export function loadProfile(path: string): Profile {

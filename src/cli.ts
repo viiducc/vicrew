@@ -14,7 +14,7 @@ import { runAccess } from "./core/access-command";
 import { runDoctor, runReport } from "./core/commands";
 import { compose } from "./core/compose";
 import { composeEvents, composeReview, composeWork } from "./core/compose-work";
-import { eventRepos, loadProfile, loadSecrets } from "./core/config";
+import { CHANNEL_SECRETS, eventRepos, loadProfile, loadSecrets } from "./core/config";
 import { acquireLock, releaseLock, runDaemon } from "./core/daemon";
 import { forgetUnwatched, runEventsTick } from "./core/events/tick";
 import { generateReport } from "./core/generate";
@@ -230,7 +230,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     const secrets = existsSync(secretsPath) ? loadSecrets(secretsPath) : {};
     if (cmd === "run") {
-      const missing = ["ZALO_BOT_TOKEN", "ZALO_CHAT_ID"].filter((k) => !secrets[k]);
+      const missing = profile.notify.channels.flatMap((x) => CHANNEL_SECRETS[x]).filter((k) => !secrets[k]);
       if (missing.length) {
         console.error(
           `vicrew: missing secrets in ${secretsPath}: ${missing.join(", ")}\nRun \`vicrew setup --profile ${name}\` or \`vicrew doctor --profile ${name}\`.`,

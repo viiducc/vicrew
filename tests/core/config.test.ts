@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveAccess } from "../../src/core/access";
-import { eventRepos, loadProfile, loadSecrets, ProfileSchema } from "../../src/core/config";
+import { eventDailyCap, eventRepos, loadProfile, loadSecrets, ProfileSchema } from "../../src/core/config";
 import { profileDir } from "../../src/core/paths";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "vicrew-"));
@@ -207,7 +207,6 @@ test("events: off by default, with every default filled in", () => {
   const want = {
     enabled: false,
     pollSeconds: 120,
-    dailyCap: 30,
     ignoreAuthors: [],
     summaryModel: "haiku",
   };
@@ -230,4 +229,26 @@ test("events: repos must belong to the profile, and default to the tracker and e
   const bad = ProfileSchema.safeParse({ ...p, events: { repos: ["o/typo"] } });
   expect(bad.error?.issues[0]?.path).toEqual(["events", "repos"]);
   expect(bad.error?.issues[0]?.message).toContain("o/typo");
+});
+
+test("the old notify.type and a missing notify both mean Zalo; a list picks the channels", () => {
+  const channels = (notify?: unknown) =>
+    ProfileSchema.parse({ ...minimal, ...(notify ? { notify } : {}) }).notify.channels;
+  expect(channels()).toEqual(["zalo"]);
+  expect(channels({ type: "zalo", dailyCap: 20 })).toEqual(["zalo"]);
+  expect(channels({ channels: ["discord", "zalo"] })).toEqual(["discord", "zalo"]);
+  for (const bad of [[], ["zalo", "zalo"], ["pager"]])
+    expect(ProfileSchema.safeParse({ ...minimal, notify: { channels: bad } }).success).toBe(false);
+});
+
+test("the daily cap for events follows the channels unless it is set", () => {
+  const cap = (channels: string[], events = {}) =>
+    eventDailyCap(ProfileSchema.parse({ ...minimal, notify: { channels }, events }));
+  expect(cap(["zalo", "discord"])).toBe(30);
+  expect(cap(["discord"])).toBe(100);
+  expect(cap(["discord"], { dailyCap: 7 })).toBe(7);
+});
+
+test("chat is off unless turned on", () => {
+  expect(ProfileSchema.parse(minimal).chat).toEqual({ enabled: false, maxPerDay: 50, model: "sonnet" });
 });

@@ -467,7 +467,7 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
     timezone: tz,
     language,
     report: { time },
-    notify: { type: "zalo", dailyCap: 20 },
+    notify: { channels: ["zalo"], dailyCap: 20 },
     tracker: { type: "github", repo: trackerRepo },
     vcs: { type: "github", repos, integrationBranch: branch },
     access,

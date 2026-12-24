@@ -4,7 +4,7 @@ import type { Summarizer } from "../../adapters/summary/claude";
 import { GithubPrSource } from "../../adapters/vcs/prs";
 import type { Runner } from "../../util/exec";
 import { repoKey } from "../access";
-import { eventRepos, type Profile } from "../config";
+import { eventDailyCap, eventRepos, type Profile } from "../config";
 import type { Store } from "../state";
 import { cardKey, deliverEvents } from "./deliver";
 import { keepEvent } from "./filter";
@@ -79,7 +79,7 @@ export async function runEventsTick(d: EventsDeps): Promise<void> {
     summarizer: d.summarizer,
     lang: p.language,
     timezone: p.timezone,
-    dailyCap: p.events.dailyCap,
+    dailyCap: eventDailyCap(p),
     now: d.now,
     log: d.log,
     ...(d.settleMs === undefined ? {} : { settleMs: d.settleMs }),

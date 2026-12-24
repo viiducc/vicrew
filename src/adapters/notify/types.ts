@@ -1,3 +1,35 @@
 export interface Notifier {
   send(text: string): Promise<{ ok: boolean; error?: string }>;
 }
+
+export type ChannelName = "zalo" | "discord";
+
+/** `id` is an opaque random id; what it does is stored on our side. */
+export type CardButton = { id: string; label: string };
+export type Card = { text: string; url?: string; buttons: CardButton[] };
+
+/** `messageRef` is the message the input came with: the card for a tap, the owner's own message for text. */
+export type ChatInput =
+  | { kind: "button"; actionId: string; messageRef: string }
+  | { kind: "form"; actionId: string; messageRef: string; text: string }
+  | { kind: "text"; text: string; messageRef: string; repliedTo?: string; repliedText?: string };
+
+export type ChatHandlers = {
+  /** The text box to open for this button, or undefined when it needs none. Must not wait for anything. */
+  form(actionId: string): { title: string; value?: string } | undefined;
+  onInput(i: ChatInput): Promise<void>;
+};
+
+/** A chat that can show cards. One without `start` only sends. */
+export interface Channel extends Notifier {
+  readonly name: ChannelName;
+  /** Cuts a text into messages this chat accepts. */
+  split(text: string): string[];
+  /** The same `key` within a few minutes is the same message, where the chat supports it. */
+  sendCard(
+    c: Card,
+    o?: { key?: string; replyTo?: string },
+  ): Promise<{ ok: boolean; messageRef?: string; error?: string }>;
+  updateCard?(messageRef: string, c: Card): Promise<void>;
+  start?(h: ChatHandlers, signal: AbortSignal): Promise<void>;
+}

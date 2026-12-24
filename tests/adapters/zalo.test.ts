@@ -101,3 +101,14 @@ test("styles are sent as text_styles with offsets into the plain text of each pa
     text_styles: [{ start: 0, len: 3, st: ["b"] }],
   });
 });
+
+test("a card is sent as its text and link: Zalo has no buttons", async () => {
+  const bodies: { text: string }[] = [];
+  const fake = (async (_: string, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return new Response("{}");
+  }) as unknown as typeof fetch;
+  const n = new ZaloNotifier({ token: "t", chatId: "1", fetch: fake });
+  await n.sendCard({ text: "a", url: "https://x/1", buttons: [{ id: "i", label: "Fix" }] });
+  expect(bodies.map((b) => b.text)).toEqual(["a\n\nhttps://x/1"]);
+});

@@ -1,6 +1,7 @@
 import { join } from "node:path";
+import { FanOut } from "../adapters/notify/fanout";
 import { GuardedNotifier } from "../adapters/notify/guarded";
-import type { Notifier } from "../adapters/notify/types";
+import type { Channel, ChannelName, Notifier } from "../adapters/notify/types";
 import { ZaloNotifier } from "../adapters/notify/zalo";
 import { GithubTracker } from "../adapters/tracker/github";
 import type { Tracker } from "../adapters/tracker/types";
@@ -12,12 +13,17 @@ import { Store } from "./state";
 
 export type Composed = {
   notifier: Notifier;
-  /** The chat without the shared daily cap, for jobs that keep their own. */
-  channel: Notifier;
+  /** The chats without the shared daily cap, for jobs that keep their own. */
+  channels: Channel[];
   tracker: Tracker;
   vcs: Vcs;
   store: Store;
 };
+
+function makeChannel(name: ChannelName, secrets: Record<string, string>): Channel {
+  if (name === "discord") throw new Error("discord is not available yet");
+  return new ZaloNotifier({ token: secrets.ZALO_BOT_TOKEN ?? "", chatId: secrets.ZALO_CHAT_ID ?? "" });
+}
 
 export function compose(
   profile: Profile,
@@ -26,11 +32,19 @@ export function compose(
   runner: Runner = bunRunner,
 ): Composed {
   const store = new Store(join(dir, "state.db"));
-  const zalo = new ZaloNotifier({ token: secrets.ZALO_BOT_TOKEN ?? "", chatId: secrets.ZALO_CHAT_ID ?? "" });
+  const channels = profile.notify.channels.map((n) => makeChannel(n, secrets));
+  const guarded = channels.map((c) => ({
+    name: c.name,
+    to: new GuardedNotifier(c, store, {
+      dailyCap: profile.notify.dailyCap,
+      split: (t) => c.split(t),
+      prefix: c.name === "zalo" ? "" : `${c.name}:`, // Zalo came first and keeps its stored keys
+    }),
+  }));
   return {
     store,
-    channel: zalo,
-    notifier: new GuardedNotifier(zalo, store, { dailyCap: profile.notify.dailyCap }),
+    channels,
+    notifier: new FanOut(guarded, (m) => console.log(m)),
     tracker: new GithubTracker(runner, {
       repo: profile.tracker.repo,
       ...(profile.tracker.claimLabel ? { claimLabel: profile.tracker.claimLabel } : {}),

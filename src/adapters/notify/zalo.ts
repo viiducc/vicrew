@@ -1,5 +1,5 @@
 import { parseStyled, type Style } from "../../core/style";
-import type { Notifier } from "./types";
+import type { Card, Channel } from "./types";
 
 const MAX = 2000;
 const STYLES: Record<Style, string[]> = {
@@ -40,7 +40,8 @@ export function splitMessage(text: string, max = MAX): string[] {
   return parts;
 }
 
-export class ZaloNotifier implements Notifier {
+export class ZaloNotifier implements Channel {
+  readonly name = "zalo";
   private token: string;
   private chatId: string;
   private f: typeof fetch;
@@ -53,6 +54,15 @@ export class ZaloNotifier implements Notifier {
 
   private redact(s: string): string {
     return this.token ? s.split(this.token).join("<token>") : s;
+  }
+
+  split(text: string): string[] {
+    return splitMessage(text);
+  }
+
+  /** Zalo has no buttons, so a card is its text and its link. */
+  async sendCard(c: Card): Promise<{ ok: boolean; error?: string }> {
+    return this.send(c.url ? `${c.text}\n\n${c.url}` : c.text);
   }
 
   async send(text: string): Promise<{ ok: boolean; error?: string }> {

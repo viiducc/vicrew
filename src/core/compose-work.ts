@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { FanOut } from "../adapters/notify/fanout";
 import { ClaudeReviewer, type ReviewDeps } from "../adapters/review/reviewer";
 import { formatScan, runScan } from "../adapters/scan/run";
 import { ClaudeSummarizer } from "../adapters/summary/claude";
@@ -81,7 +82,10 @@ export function composeEvents(
     profile,
     store: c.store,
     runner,
-    channel: c.channel,
+    channel: new FanOut(
+      c.channels.map((x) => ({ name: x.name, to: x })),
+      log,
+    ),
     summarizer: new ClaudeSummarizer(runner, { model: profile.events.summaryModel }),
     now: Date.now,
     log,

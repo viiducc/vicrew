@@ -14,7 +14,13 @@ export class GuardedNotifier implements Notifier {
   constructor(
     private inner: Notifier,
     private store: Store,
-    private o: { dailyCap: number; now?: () => number; split?: (text: string) => string[] },
+    private o: {
+      dailyCap: number;
+      now?: () => number;
+      split?: (text: string) => string[];
+      /** Keeps the counts of channels that share a store apart. */
+      prefix?: string;
+    },
   ) {
     this.now = o.now ?? Date.now;
     this.split = o.split ?? ((t) => splitMessage(t));
@@ -32,11 +38,12 @@ export class GuardedNotifier implements Notifier {
     for (const part of this.split(text)) {
       if (part.trim() === "") continue;
       const now = this.now();
-      const sentKey = `notify:sent:${hash(part)}`;
+      const pre = this.o.prefix ?? "";
+      const sentKey = `${pre}notify:sent:${hash(part)}`;
       const last = Number(this.store.getKv(sentKey) ?? "0");
       if (last > 0 && now - last < DAY) continue;
 
-      const countKey = `notify:count:${new Date(now).toISOString().slice(0, 10)}`;
+      const countKey = `${pre}notify:count:${new Date(now).toISOString().slice(0, 10)}`;
       const count = Number(this.store.getKv(countKey) ?? "0");
       if (count >= this.o.dailyCap)
         return { ok: false, error: `daily cap of ${this.o.dailyCap} messages reached` };
