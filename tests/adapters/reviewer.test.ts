@@ -96,6 +96,7 @@ const pr = (n: number, over: Pr = {}): Pr => ({
   title: `t${n}`,
   url: `u${n}`,
   isDraft: false,
+  isCrossRepository: false,
   labels: [],
   headRefOid: `sha${n}`,
   headRefName: `bot/${n}`,
@@ -316,4 +317,32 @@ test("auto-merge only happens in repos listed in autoMergeRepos", async () => {
   await runReviewTick(r.deps);
   const merged = r.cmds.filter((c) => c[2] === "merge").map((c) => c[c.indexOf("--repo") + 1]);
   expect(merged).not.toContain("o/web");
+});
+
+test("scope crew: fork PRs and rows without the fork flag are not reviewed", async () => {
+  const r = rig({
+    prs: [pr(1, { isCrossRepository: true }), pr(2, { isCrossRepository: undefined }), pr(3)],
+    reviewer: { only: "crew" },
+  });
+  await runReviewTick(r.deps);
+  expect(r.calls()).toBe(1);
+  expect(has(r.cmds, "comment", "3")).toBe(true);
+  const list = r.cmds.find((c) => c[2] === "list") ?? [];
+  expect(list[list.indexOf("--json") + 1]).toContain("isCrossRepository");
+});
+
+test("scope all: a fork PR is reviewed but never approved or merged", async () => {
+  const r = rig({
+    prs: [pr(1, { isCrossRepository: true }), pr(2, { isCrossRepository: undefined }), pr(3)],
+    reviewer: { autoMerge: "squash", approve: true },
+  });
+  await runReviewTick(r.deps);
+  expect(r.calls()).toBe(3);
+  for (const n of ["1", "2"]) {
+    expect(has(r.cmds, "comment", n)).toBe(true);
+    expect(has(r.cmds, "--approve", n)).toBe(false);
+    expect(has(r.cmds, "merge", n)).toBe(false);
+  }
+  expect(has(r.cmds, "--approve", "3")).toBe(true);
+  expect(has(r.cmds, "merge", "3", "--squash")).toBe(true);
 });

@@ -191,17 +191,25 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
       if (j.phase === "awaiting-review") {
         pr = await d.prs.find(j.repo, j.branch);
         if (pr) {
-          const all = await d.prs.comments(j.repo, pr.number);
-          const trusted = [await d.prs.viewer(), ...w.review.authors];
-          const comments = trustedComments(all, trusted);
-          if (w.review.marker) {
-            const marker = w.review.marker;
-            const seen = new Set(comments);
-            for (const x of all)
-              if (!seen.has(x) && x.body.includes(marker))
-                d.log(
-                  `work: ignored a review comment by ${x.author ?? "an unknown author"}; add it to work.review.authors to trust it`,
-                );
+          const all = pr.state === "open" ? await d.prs.comments(j.repo, pr.number) : [];
+          const comments =
+            pr.state === "open" ? trustedComments(all, [await d.prs.viewer(), ...w.review.authors]) : [];
+          const seen = new Set(comments);
+          for (const x of all) {
+            if (seen.has(x)) continue;
+            const who = x.author ?? "an unknown author";
+            const key = w.review.marker
+              ? `work:ignored:${j.repo}#${pr.number}:${x.createdAt}:${who}`
+              : `work:ignored:${j.repo}#${pr.number}:${who}`;
+            if (!w.review.marker || x.body.includes(w.review.marker)) {
+              if (d.store.getKv(key)) continue;
+              d.store.setKv(key, "1");
+              d.log(
+                w.review.marker
+                  ? `work: ignored a review comment by ${who}; add it to work.review.authors to trust it`
+                  : `work: comments by ${who} are not read as verdicts; add it to work.review.authors to trust it`,
+              );
+            }
           }
           const c = classifyReview(comments, {
             ...(w.review.marker ? { marker: w.review.marker } : {}),

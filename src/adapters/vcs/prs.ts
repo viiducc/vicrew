@@ -48,19 +48,21 @@ export class GithubPrSource implements PrSource {
         "--state",
         "all",
         "--limit",
-        "1",
+        "30",
         "--json",
-        "number,state,mergeable,isDraft,url,commits",
+        "number,state,mergeable,isDraft,isCrossRepository,url,commits",
       ]),
     ) as {
       number: number;
       state: string;
       mergeable?: string;
       isDraft: boolean;
+      isCrossRepository?: boolean;
       url: string;
       commits?: { committedDate: string }[];
     }[];
-    const p = rows[0];
+    // --head also matches forks; a row without the flag counts as a fork
+    const p = rows.find((r) => r.isCrossRepository === false);
     if (!p) return undefined;
     const last = p.commits?.[p.commits.length - 1]?.committedDate;
     return {

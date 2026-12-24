@@ -60,6 +60,7 @@ type Row = {
   title: string;
   url: string;
   isDraft: boolean;
+  isCrossRepository?: boolean;
   createdAt?: string;
   labels?: { name: string }[];
   headRefOid: string;
@@ -100,7 +101,7 @@ export async function runReviewTick(d: ReviewDeps): Promise<void> {
           "--limit",
           "50",
           "--json",
-          "number,title,url,isDraft,createdAt,labels,headRefOid,headRefName,baseRefName,mergeable,body",
+          "number,title,url,isDraft,isCrossRepository,createdAt,labels,headRefOid,headRefName,baseRefName,mergeable,body",
         ],
         { timeoutMs: 60_000 },
       );
@@ -113,7 +114,8 @@ export async function runReviewTick(d: ReviewDeps): Promise<void> {
     for (const pr of rows) {
       const labels = (pr.labels ?? []).map((l) => l.name);
       if (pr.isDraft || labels.some((l) => cfg.skipLabels.includes(l))) continue;
-      if (cfg.only === "crew" && !pr.headRefName.startsWith(p.work.branchPrefix)) continue;
+      const fork = pr.isCrossRepository !== false; // a row without the flag counts as a fork
+      if (cfg.only === "crew" && (fork || !pr.headRefName.startsWith(p.work.branchPrefix))) continue;
       if (cfg.since && pr.createdAt && Date.parse(pr.createdAt) < Date.parse(cfg.since)) continue; // the existing backlog is never touched
       const doneKey = `review:${repo}#${pr.number}`;
       if (d.store.getKv(doneKey) === pr.headRefOid) continue;
@@ -196,7 +198,7 @@ export async function runReviewTick(d: ReviewDeps): Promise<void> {
       await run(["gh", "pr", "comment", n, "--repo", repo, "--body", comment], { timeoutMs: 60_000 });
       d.store.setKv(doneKey, pr.headRefOid);
 
-      if (verdict === "pass" && cfg.approve) {
+      if (verdict === "pass" && cfg.approve && !fork) {
         try {
           const r = await run(
             ["gh", "pr", "review", n, "--repo", repo, "--approve", "--body", headlineFor("pass", lang)],
@@ -210,6 +212,7 @@ export async function runReviewTick(d: ReviewDeps): Promise<void> {
       const promotion = PROTECTED.includes(pr.headRefName);
       if (
         verdict === "pass" &&
+        !fork &&
         cfg.autoMerge === "squash" &&
         cfg.autoMergeRepos.includes(repo) &&
         pr.baseRefName === p.vcs.integrationBranch &&

@@ -14,6 +14,7 @@ test("find maps gh's JSON (state, mergeable, last commit date) and uses only rea
           state: "OPEN",
           mergeable: "CONFLICTING",
           isDraft: false,
+          isCrossRepository: false,
           url: "u",
           commits: [{ committedDate: "2026-01-01T00:00:00Z" }, { committedDate: "2026-01-03T00:00:00Z" }],
         },
@@ -70,4 +71,31 @@ test("viewer asks gh once, caches the login, and throws when gh fails or prints 
   await expect(
     new GithubPrSource(async () => ({ code: 0, stdout: "\n", stderr: "" })).viewer(),
   ).rejects.toThrow();
+});
+
+test("find skips fork PRs that reuse the branch name, and treats a missing flag as a fork", async () => {
+  const row = (number: number, extra: Record<string, unknown>) => ({
+    number,
+    state: "OPEN",
+    isDraft: false,
+    url: `u${number}`,
+    ...extra,
+  });
+  const seen: string[][] = [];
+  const mk =
+    (rows: unknown[]): Runner =>
+    async (cmd) => {
+      seen.push(cmd);
+      return { code: 0, stdout: JSON.stringify(rows), stderr: "" };
+    };
+  const first = await new GithubPrSource(
+    mk([row(1, { isCrossRepository: true }), row(2, {}), row(3, { isCrossRepository: false })]),
+  ).find("o/web", "bot/x");
+  expect(first?.number).toBe(3);
+  expect(
+    await new GithubPrSource(mk([row(1, { isCrossRepository: true }), row(2, {})])).find("o/web", "bot/x"),
+  ).toBeUndefined();
+  const cmd = seen[0] ?? [];
+  expect(cmd[cmd.indexOf("--json") + 1]).toContain("isCrossRepository");
+  expect(cmd[cmd.indexOf("--limit") + 1]).toBe("30");
 });
