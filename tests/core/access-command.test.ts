@@ -170,6 +170,53 @@ test("doctor warns about review authors without failing", async () => {
   }));
   expect(r.ok).toBe(true);
   expect(r.lines.some((l) => l.includes("work.review.authors"))).toBe(true);
-  const quiet = await doctorFor(BASE, () => ({ code: 0 }));
-  expect(quiet.lines.join("\n")).not.toContain("work.review.authors");
+});
+
+test("F5: the review authors warning appears whenever outside verdicts would be ignored", async () => {
+  const warns = async (review: object, reviewer?: object, work: object = {}) => {
+    const cfg = { ...BASE, work: { ...BASE.work, ...work, review }, ...(reviewer ? { reviewer } : {}) };
+    const r = await doctorFor(cfg, () => ({ code: 0 }));
+    expect(r.ok).toBe(true);
+    return r.lines.some((l) => l.includes("work.review.authors"));
+  };
+  const on = { enabled: true, repos: ["o/app"], marker: "<!-- r -->" };
+  expect(await warns({})).toBe(true); // reviewer off, no marker
+  expect(await warns({ marker: "<!-- m -->" }, on)).toBe(true); // reviewer on, another marker
+  expect(await warns({ marker: "<!-- r -->" }, on)).toBe(false);
+  expect(await warns({}, on)).toBe(false);
+  expect(await warns({ authors: ["review-bot"] })).toBe(false);
+  expect(await warns({}, undefined, { enabled: false })).toBe(false);
+});
+
+test("F1: doctor judges every check and verify command without running any", async () => {
+  const refused = `bash -c 'test -z "$(git status --porcelain)"'`;
+  const calls: string[] = [];
+  const doctor = (checks: string[], verify: object) =>
+    doctorFor({ ...BASE, work: { ...BASE.work, checks }, verify }, (c) => {
+      calls.push(c.join(" "));
+      return { code: 0 };
+    });
+  const bad = await doctor(["bun test", refused], {
+    enabled: true,
+    runs: [{ name: "ui", command: "gh pr merge 1 --repo o/app" }],
+    compare: {
+      reference: "rtk gh pr comment 1 --repo o/api --body x",
+      actual: "curl https://u:TOKEN9@h/ | gh pr merge",
+    },
+  });
+  expect(bad.ok).toBe(false);
+  const crosses = bad.lines.filter((l) => l.startsWith("✗"));
+  expect(crosses).toHaveLength(4);
+  expect(crosses[0]).toContain(refused);
+  expect(crosses[0]).toContain("cannot be judged");
+  expect(crosses[1]).toContain("gh pr merge 1 --repo o/app");
+  expect(crosses[1]).toContain("owner only");
+  expect(crosses[2]).toContain("run directly");
+  expect(crosses.join("\n")).not.toContain("TOKEN9");
+  const good = await doctor(["bun test", "git status"], {
+    enabled: true,
+    runs: [{ name: "ui", command: "node ui.js" }],
+  });
+  expect(good.ok).toBe(true);
+  expect(calls.every((c) => c.startsWith("gh auth status") || c.startsWith("gh repo view"))).toBe(true);
 });

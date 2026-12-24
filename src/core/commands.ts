@@ -2,11 +2,13 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Notifier } from "../adapters/notify/types";
 import type { Runner } from "../util/exec";
-import { renderAccess, resolveAccess } from "./access";
+import { checkAccess, renderAccess, resolveAccess } from "./access";
 import { DERIVED_NOTE } from "./access-command";
 import { loadProfile, loadSecrets, type Profile } from "./config";
 import { type GenerateDeps, generateReport } from "./generate";
+import { checkCommand, redactUrls, tokenize } from "./guard";
 import { Store } from "./state";
+import { workGuardOpts } from "./work";
 
 export async function runReport(
   deps: GenerateDeps & { notifier: Notifier },
@@ -68,10 +70,32 @@ export async function runDoctor(d: DoctorDeps): Promise<{ ok: boolean; lines: st
     lines.push(renderAccess(table));
     if (!profile.access) lines.push(DERIVED_NOTE);
     const w = profile.work;
-    if (w.enabled && w.review.marker && w.review.authors.length === 0 && !profile.reviewer.enabled)
+    const ownVerdicts =
+      profile.reviewer.enabled && (w.review.marker ?? profile.reviewer.marker) === profile.reviewer.marker;
+    if (w.enabled && w.review.authors.length === 0 && !ownVerdicts)
       lines.push(
         "! The work loop ignores review comments from anyone but vicrew's own account; list other reviewers in work.review.authors.",
       );
+    // judged exactly as the work loop will judge them, but never run
+    const { runs, compare } = profile.verify;
+    const cwd = w.repoPaths[w.repos[0] ?? ""];
+    for (const [from, command] of [
+      ...w.checks.map((c) => ["work.checks", c]),
+      ...runs.map((r) => [`verify run "${r.name}"`, r.command]),
+      ...(compare
+        ? [
+            ["verify.compare.reference", compare.reference],
+            ["verify.compare.actual", compare.actual],
+          ]
+        : []),
+    ] as [string, string][]) {
+      const argv = tokenize(command);
+      const rules = checkCommand(argv, workGuardOpts(profile));
+      const v = rules.allow
+        ? await checkAccess(argv, { table, runner: d.runner, ...(cwd ? { cwd } : {}) })
+        : rules;
+      if (!v.allow) fail(`${from}: ${redactUrls(command)} would be refused: ${v.reason}`);
+    }
     if (gh.code === 0)
       for (const repo of Object.keys(table)) {
         const r = await d.runner(["gh", "repo", "view", repo, "--json", "nameWithOwner"]);
