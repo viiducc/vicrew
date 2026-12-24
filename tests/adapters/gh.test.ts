@@ -127,5 +127,7 @@ test("tracker.get reads one ticket with its text; a missing one is undefined, a 
     stderr: "GraphQL: Could not resolve to an issue or pull request with the number of 7.",
   });
   expect(await new GithubTracker(gone, { repo: "o/r" }).get(7)).toBeUndefined();
+  const pr = ok({ ...row, url: "https://github.com/o/r/pull/7" });
+  expect(await new GithubTracker(pr, { repo: "o/r" }).get(7)).toBeUndefined(); // gh shows PRs as issues too
   await expect(new GithubTracker(fail, { repo: "o/r" }).get(7)).rejects.toThrow(AdapterUnavailable);
 });

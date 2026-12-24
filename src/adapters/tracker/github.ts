@@ -72,6 +72,7 @@ export class GithubTracker implements Tracker, TicketSource {
         "--json",
         "number,title,url,labels,updatedAt,closedAt,body,state",
       ]);
+      if (i.url.includes("/pull/")) return undefined; // gh shows a PR as an issue too
       return { ...this.map(i), body: i.body, open: i.state === "OPEN" };
     } catch (e) {
       if (e instanceof Error && /could not resolve to an? (issue|pullrequest)/i.test(e.message))

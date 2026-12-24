@@ -1,13 +1,13 @@
 import type { Card } from "../../adapters/notify/types";
 import { loginKey } from "../../adapters/review/classify";
 import { atLeast, levelOf, repoKey, resolveAccess } from "../access";
-import type { Profile } from "../config";
+import { type Profile, verdictMarker } from "../config";
 import type { InboxEvent } from "../events/types";
-import type { Lang } from "../format";
+import { dropHidden, type Lang } from "../format";
 import type { Job } from "../work";
 import type { ActionKind, StoredAction, StoredCard } from "./cards";
 
-const LABELS: Record<ActionKind, Record<Lang, string>> = {
+export const LABELS: Record<ActionKind, Record<Lang, string>> = {
   take: { vi: "Nhận việc", en: "Take it" },
   fix: { vi: "Sửa", en: "Fix" },
   reply: { vi: "Trả lời", en: "Reply" },
@@ -29,9 +29,10 @@ export function canFix(p: Profile, job: Job | undefined, repo: string, number: n
 
 /** A trusted reviewer's verdict: the work loop acts on it without being asked. */
 function isVerdict(e: InboxEvent, p: Profile): boolean {
-  const { marker, authors } = p.work.review;
+  const marker = verdictMarker(p);
   return (
-    authors.some((a) => loginKey(a) === loginKey(e.author)) &&
+    e.kind === "pr_comment" && // the loop reads no reviews and no inline comments
+    p.work.review.authors.some((a) => loginKey(a) === loginKey(e.author)) &&
     (marker === undefined || e.body.includes(marker))
   );
 }
@@ -43,9 +44,10 @@ export function offerActions(events: InboxEvent[], p: Profile, job: Job | undefi
   if (!atLeast(levelOf(resolveAccess(p), e.repo), "comment")) return ["ignore"];
   const newTicket =
     repoKey(e.repo) === repoKey(p.tracker.repo) && events.some((x) => x.kind === "ticket_opened");
+  const toFix = events.some((x) => dropHidden(x.body).trim() && !isVerdict(x, p));
   return [
     ...(newTicket && p.work.enabled ? (["take"] as const) : []),
-    ...(canFix(p, job, e.repo, e.number) && !events.every((x) => isVerdict(x, p)) ? (["fix"] as const) : []),
+    ...(canFix(p, job, e.repo, e.number) && toFix ? (["fix"] as const) : []),
     "reply",
     "ignore",
   ];
@@ -53,8 +55,10 @@ export function offerActions(events: InboxEvent[], p: Profile, job: Job | undefi
 
 /** A card as it stands now: what is still open as buttons, what came of the rest as text. */
 export function renderCard(card: StoredCard, actions: StoredAction[], lang: Lang): Card {
+  const foot = [card.foot, ...actions.map((a) => a.result)].filter(Boolean).join("\n\n");
   return {
-    text: [card.text, ...actions.flatMap((a) => (a.result ? [a.result] : []))].join("\n\n"),
+    text: card.text,
+    ...(foot ? { foot } : {}),
     ...(card.url ? { url: card.url } : {}),
     buttons: actions
       .filter((a) => a.state === "open")

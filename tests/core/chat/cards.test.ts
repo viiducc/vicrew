@@ -97,7 +97,7 @@ test("a card shows what is still open and what came of the rest", () => {
   cards.begin(actions[1]?.id as string);
   cards.finish(actions[1]?.id as string, "done", "✅ sent");
   const c = renderCard(card, cards.actions(card.id), "vi");
-  expect(c.text).toBe("hello\n\n✅ sent");
+  expect(c).toMatchObject({ text: "hello", foot: "✅ sent" });
   expect(c.url).toBe("https://x/1");
   expect(c.buttons.map((b) => b.label)).toEqual(["Sửa", "Bỏ qua"]);
   expect(renderCard(card, actions, "en").buttons.map((b) => b.label)).toEqual(["Fix", "Reply", "Ignore"]);

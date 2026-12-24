@@ -12,6 +12,7 @@ export type GatewayNet = {
 };
 
 const HOME = "wss://gateway.discord.gg";
+const MAX_RESUMES = 3; // failures in a row after which a session is given up
 const HELLO_TIMEOUT_MS = 30_000;
 const MAX_BACKOFF_MS = 120_000; // Discord allows 1000 new sessions a day
 const FATAL = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
@@ -104,13 +105,14 @@ export async function runGateway(
     if (o.signal.aborted) return;
     if (code === 4004) throw new GatewayRefused("discord refused the bot token");
     if (FATAL.has(code)) throw new GatewayRefused(`discord refused the connection (${code})`);
-    if (SESSION_LOST.has(code)) {
-      session = undefined;
-      seq = null;
-    }
     // Discord asks for a random 1-5 seconds before a new session replaces an invalid one
     const wait = code === 4009 ? 1000 + random() * 4000 : Math.min(1000 * 2 ** failures, MAX_BACKOFF_MS);
     failures++;
+    // the session's own address may be gone for good, so the main one is tried again after a while
+    if (SESSION_LOST.has(code) || failures >= MAX_RESUMES) {
+      session = undefined;
+      seq = null;
+    }
     if (failures > 1)
       o.log(`discord: connection lost (${code}), trying again in ${Math.round(wait / 1000)} s`);
     await sleep(wait);

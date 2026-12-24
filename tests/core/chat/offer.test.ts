@@ -72,6 +72,35 @@ test.each([
     job(),
     ["fix", "reply", "ignore"],
   ],
+  [
+    "a trusted reviewer's inline comment, which the loop does not read",
+    ev({ kind: "review_comment", author: "review-bot", body: "BLOCK <!-- rb -->" }),
+    make(),
+    job(),
+    ["fix", "reply", "ignore"],
+  ],
+  [
+    "a comment that is no verdict, told apart by the built-in reviewer's marker",
+    ev({ author: "review-bot", body: "a remark" }),
+    make({
+      reviewer: { enabled: true, repos: ["acme/shop-app"] },
+      work: {
+        enabled: true,
+        repos: ["acme/shop-app"],
+        repoPaths: { "acme/shop-app": "/x" },
+        review: { authors: ["review-bot"] },
+      },
+    }),
+    job(),
+    ["fix", "reply", "ignore"],
+  ],
+  [
+    "a review without words",
+    ev({ kind: "review_submitted", reviewState: "approved", body: "<!-- x -->" }),
+    make(),
+    job(),
+    ["reply", "ignore"],
+  ],
   ["a read-only repo", ev({ repo: "acme/shop-api" }), make(), job(), ["ignore"]],
   ["chat off", ev({}), make({ chat: { enabled: false } }), job(), []],
 ] as [string, InboxEvent, Profile, Job | undefined, string[]][])("%s", (_, e, p, j, want) => {

@@ -130,3 +130,17 @@ test("errors say what Discord answered and never contain the token", async () =>
   const b = rig([new Error("bad T0KEN")]);
   expect((await b.ch.send("x")).error).not.toContain("T0KEN");
 });
+
+test("a card too long for one message loses the middle, never its headline or its last lines", async () => {
+  const { ch, calls } = rig();
+  await ch.updateCard("m9", {
+    text: `${bold("Post to #128?")}\n\n${"*".repeat(1500)}`,
+    foot: "✅ Replied on GitHub",
+    buttons: [],
+  });
+  const c = String(calls[0]?.body.content);
+  expect(c.length).toBeLessThanOrEqual(2000);
+  expect(c.length).toBeGreaterThan(1900);
+  expect(c).toStartWith("**Post to #128?**\n\n\\*");
+  expect(c).toEndWith("…\n\n✅ Replied on GitHub");
+});

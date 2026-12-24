@@ -154,14 +154,15 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
   };
   const loadJob = () => readJob(d.store);
   const saveJob = (j: Job) => d.store.setKv("work:job", JSON.stringify(j));
-  const endJob = (skip?: string) => {
+  const endJob = (id: string, how: "done" | "gave up") => {
     d.store.setKv("work:job", "");
     dropFix(d.store); // it was about this job
+    dropTake(d.store, Number(id)); // so was this: a new try is a new request
     d.store.setKv("watch:fp", ""); // look again right away: more work may be waiting
-    if (skip)
+    if (how === "gave up")
       d.store.setKv(
         "work:skip",
-        JSON.stringify([...(JSON.parse(d.store.getKv("work:skip") || "[]") as string[]), skip]),
+        JSON.stringify([...(JSON.parse(d.store.getKv("work:skip") || "[]") as string[]), id]),
       );
   };
   const state = (role: string, s: "idle" | "working" | "done" | "blocked", detail?: string) =>
@@ -183,7 +184,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
       renderTicketUpdate({ id: `#${j.id}`, title: j.title, state: "blocked", note, url: j.url }, lang),
     );
     state("coder", "blocked", `#${j.id}`);
-    endJob(j.id);
+    endJob(j.id, "gave up");
   };
 
   /**
@@ -289,8 +290,23 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
         }
       }
       const request = fixRequest(d.store);
-      const asked = pr?.state === "open" && request?.number === pr.number ? request.feedback : undefined;
+      let asked = pr?.state === "open" && request?.number === pr.number ? request.feedback : undefined;
       const blocked = review === "blocked";
+      if (asked && !blocked && j.fixRounds >= w.maxFixRounds) {
+        // nobody blocks this PR, so running out of rounds is no reason to hand it over
+        dropFix(d.store);
+        asked = undefined;
+        const note =
+          lang === "vi"
+            ? `Không sửa thêm được: đã hết ${w.maxFixRounds} vòng sửa. PR vẫn chờ bạn xem.`
+            : `No more fixes: all ${w.maxFixRounds} fix rounds are used. The PR still waits for you.`;
+        await say(
+          renderTicketUpdate(
+            { id: `#${j.id}`, title: j.title, state: "blocked", note, url: j.prUrl ?? j.url },
+            lang,
+          ),
+        );
+      }
       if (asked) review = "blocked"; // the owner's word counts like a reviewer's
       const action: Action = decide(
         {
@@ -434,10 +450,11 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
           if (!(await push(j))) return;
           j.unpushed = false;
           const handled = j.askedFor;
-          if (request && handled !== undefined && asked?.startsWith(handled)) {
-            const later = asked.slice(handled.length).trim(); // asked for while the worker was busy
+          const now = fixRequest(d.store); // read again: more may have been asked while the worker was busy
+          if (now && handled !== undefined && now.feedback.startsWith(handled)) {
+            const later = now.feedback.slice(handled.length).trim();
             dropFix(d.store);
-            if (later) requestFix(d.store, { ...request, feedback: later });
+            if (later) requestFix(d.store, { ...now, feedback: later });
           }
           j.askedFor = undefined;
           j.fixRounds = action.round;
@@ -485,7 +502,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
             tags: [j.repo.split("/").pop() ?? j.repo],
           });
           state("reviewer", "done", `#${j.id}`);
-          endJob();
+          endJob(j.id, "done");
           return;
         }
         case "escalate":
@@ -564,6 +581,17 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
       }
       const has = (label?: string) => label !== undefined && t?.labels.includes(label);
       const skip = JSON.parse(d.store.getKv("work:skip") || "[]") as string[];
+      let openPr: PrInfo | undefined;
+      try {
+        const { repo, branch } = t ? placeOf(t) : { repo: "", branch: "" };
+        const pr = repo ? await d.prs.find(repo, branch) : undefined;
+        if (pr?.state === "open") openPr = pr;
+      } catch (e) {
+        d.log(
+          `work: PR of ticket #${n} not looked up, trying again later: ${e instanceof Error ? e.message : String(e)}`,
+        );
+        return undefined;
+      }
       const why = !t
         ? vi
           ? "không tìm thấy ticket này"
@@ -576,7 +604,11 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
             ? vi
               ? "đã có người nhận ticket này"
               : "someone is already on this ticket"
-            : undefined;
+            : openPr // a new run would write over work that is still under review
+              ? vi
+                ? `PR #${openPr.number} của ticket này còn mở, hãy gộp hoặc đóng nó trước`
+                : `PR #${openPr.number} of this ticket is still open: merge or close it first`
+              : undefined;
       if (t && !why) {
         d.store.setKv("work:skip", JSON.stringify(skip.filter((x) => x !== String(n))));
         return t;
@@ -589,7 +621,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
             title: t?.title ?? "",
             state: "blocked",
             ...(why ? { note: why } : {}),
-            ...(t ? { url: t.url } : {}),
+            ...(t ? { url: openPr?.url ?? t.url } : {}),
           },
           lang,
         ),
@@ -598,18 +630,26 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
     return undefined;
   }
 
-  async function start(item: Item): Promise<Job | undefined> {
-    const id = ticketNumber(item.id);
+  /** The code repo a ticket belongs to and the branch its work goes on. */
+  function placeOf(item: Item): { repo: string; branch: string } {
     const haystack = `${item.title} ${item.labels.join(" ")}`;
     const routed = w.routing.find((r) => new RegExp(r.match, "i").test(haystack))?.repo;
-    const repo = routed && w.repos.includes(routed) ? routed : (w.repos[0] ?? "");
+    return {
+      repo: routed && w.repos.includes(routed) ? routed : (w.repos[0] ?? ""),
+      branch: `${w.branchPrefix}${ticketNumber(item.id)}-${slug(item.title)}`,
+    };
+  }
+
+  async function start(item: Item): Promise<Job | undefined> {
+    const id = ticketNumber(item.id);
+    const { repo, branch } = placeOf(item);
     const repoPath = w.repoPaths[repo];
     const base: Job = {
       id,
       title: item.title,
       url: item.url,
       repo,
-      branch: `${w.branchPrefix}${id}-${slug(item.title)}`,
+      branch,
       worktree: "",
       scan: "off",
       fixRounds: 0,
@@ -630,7 +670,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
           lang,
         ),
       );
-      endJob(id);
+      endJob(id, "gave up");
       return undefined;
     }
     const text = await d.tracker
@@ -673,7 +713,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
           lang,
         ),
       );
-      endJob(id);
+      endJob(id, "gave up");
       return undefined;
     }
     d.store.setKv(dayKey(d.now()), String(jobsToday(d.store, d.now()) + 1));

@@ -269,3 +269,7 @@ export function loadSecrets(path: string): Record<string, string> {
   }
   return out;
 }
+
+/** The marker the work loop reads verdicts by: its own setting, or else what the built-in reviewer writes. */
+export const verdictMarker = (p: Profile): string | undefined =>
+  p.work.review.marker ?? (p.reviewer.enabled ? p.reviewer.marker : undefined);

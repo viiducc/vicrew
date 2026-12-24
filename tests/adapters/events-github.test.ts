@@ -224,3 +224,24 @@ test("collecting only reads", async () => {
     expect(c).toHaveLength(3); // the path and no flag: a GET
   }
 });
+
+test("an inline comment says which line it is about", async () => {
+  const s = setup();
+  await s.run(0);
+  const inline = (over: Row) =>
+    comment(7, at(1), {
+      html_url: "https://github.com/o/web/pull/7#discussion_r1",
+      path: "src/a.ts",
+      ...over,
+    });
+  s.gh.repo("o/web").inline.push(
+    inline({
+      line: 12,
+      diff_hunk: `@@ -1 +1 @@\n${Array.from({ length: 9 }, (_, i) => `+l${i}`).join("\n")}`,
+    }),
+    inline({ line: null, original_line: 4, diff_hunk: "+x" }),
+  );
+  const got = await s.run(2);
+  expect(got[0]).toMatchObject({ path: "src/a.ts", line: 12, hunk: "+l3\n+l4\n+l5\n+l6\n+l7\n+l8" });
+  expect(got[1]).toMatchObject({ path: "src/a.ts", line: 4, hunk: "+x" });
+});

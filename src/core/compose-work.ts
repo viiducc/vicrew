@@ -10,7 +10,7 @@ import type { ChatDeps } from "./chat/actions";
 import { withAnswers } from "./chat/answer";
 import { Cards } from "./chat/cards";
 import type { Composed } from "./compose";
-import type { Profile } from "./config";
+import { type Profile, verdictMarker } from "./config";
 import type { EventsDeps } from "./events/tick";
 import { generateReport } from "./generate";
 import { Knowledge } from "./knowledge";
@@ -30,8 +30,7 @@ export function composeWork(
   const sec = profile.security;
   const scanOn = (sec.mode === "local" || sec.mode === "both") && sec.tools.length > 0;
   // the work loop reads verdicts with the same marker the built-in reviewer writes, unless the profile sets one
-  const marker =
-    profile.work.review.marker ?? (profile.reviewer.enabled ? profile.reviewer.marker : undefined);
+  const marker = verdictMarker(profile);
   const effective = marker
     ? { ...profile, work: { ...profile.work, review: { ...profile.work.review, marker } } }
     : profile;

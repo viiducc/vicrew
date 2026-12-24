@@ -101,6 +101,7 @@ export async function deliverEvents(d: {
             ? await d.summarizer.summarize(texts, d.lang)
             : { text: "", todo: [], excerpt: false };
       const e = events[0] as InboxEvent;
+      const kinds = d.offer(events);
       const cardId =
         retry?.keys === keys && d.cards.get(retry.cardId)
           ? retry.cardId
@@ -111,9 +112,10 @@ export async function deliverEvents(d: {
                 isPr: !events.some((x) => x.kind === "ticket_opened" || x.kind === "ticket_comment"),
                 text: renderEvent({ events, summary: s }, d.lang),
                 url: pageUrl(e.url),
-                events: events.map(({ seenAt: _, ...x }) => x),
+                // only buttons need what people wrote
+                events: kinds.length ? events.map(({ seenAt: _, ...x }) => x) : [],
               },
-              d.offer(events),
+              kinds,
             ).card.id;
       if (!(await sendCard(cardId))) {
         const nextAt = t + Math.min(RETRY_MS * 2 ** fails, MAX_RETRY_MS);

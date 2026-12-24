@@ -13,6 +13,7 @@ import { installOffice } from "./adapters/visual/office";
 import { runAccess } from "./core/access-command";
 import { runChannel } from "./core/channel-command";
 import { serialWrites } from "./core/chat/actions";
+import { Cards } from "./core/chat/cards";
 import { listen } from "./core/chat/listen";
 import { runDoctor, runReport } from "./core/commands";
 import { compose } from "./core/compose";
@@ -315,6 +316,8 @@ export async function main(argv: string[]): Promise<number> {
     process.once("exit", release);
     for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => process.exit(0));
     forgetUnwatched(c.store, profile.events.enabled ? eventRepos(profile) : []);
+    const cards = new Cards(c.store, Date.now);
+    cards.prune(); // here and daily, because with events off nothing else erases old texts
     const runner = serialWrites(bunRunner); // shared, so jobs side by side never write to GitHub at once
     await runDaemon({
       profile,
@@ -368,6 +371,7 @@ export async function main(argv: string[]): Promise<number> {
           }
         : {}),
       sendReport: async () => {
+        cards.prune();
         const text = await generateReport({ profile, ...c }, Date.now());
         const r = await c.notifier.send(text);
         if (!r.ok) throw new Error(r.error ?? "send failed");

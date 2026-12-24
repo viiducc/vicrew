@@ -690,7 +690,14 @@ test("a taken ticket goes first: without its label, after being skipped, and wit
 });
 
 test("taken tickets wait for the running job and for the daily limit, in the order taken", async () => {
-  const r = rig({ pr: open(), tickets: { 60: ticket(60), 61: ticket(61) } });
+  const r = rig({
+    tickets: { 60: ticket(60), 61: ticket(61) },
+    prsOverride: {
+      find: async (_, branch) => (branch === "bot/51-x" ? open() : undefined),
+      comments: async () => [],
+      viewer: async () => "crew",
+    },
+  });
   seedJob(r.store);
   requestTake(r.store, 60);
   requestTake(r.store, 61);
@@ -803,4 +810,81 @@ test("a request for a job that ended starts nothing and is dropped", async () =>
   requestFix(r.store, asked);
   await runWorkTick(r.deps);
   expect(fixRequest(r.store)).toBeUndefined();
+});
+
+test("a fix asked for while the worker is busy is kept for the next round", async () => {
+  const r = rig({ pr: open() });
+  seedJob(r.store);
+  requestFix(r.store, asked);
+  const work = r.deps.worker.implement;
+  r.deps.worker.implement = async (j) => {
+    if (r.calls.implement === 0) requestFix(r.store, { ...asked, feedback: "minh:\nand the date" });
+    return work(j);
+  };
+  await runWorkTick(r.deps);
+  expect(fixRequest(r.store)?.feedback).toBe("minh:\nand the date");
+  await runWorkTick(r.deps);
+  expect(r.calls.feedback[1]).toContain("and the date");
+  expect(fixRequest(r.store)).toBeUndefined();
+});
+
+test("a first request that arrives during a verdict's fix is kept too", async () => {
+  const o = { pr: open(), comments: [verdict("BLOCK MERGE: missing validation")] };
+  const r = rig(o);
+  seedJob(r.store);
+  const work = r.deps.worker.implement;
+  r.deps.worker.implement = async (j) => {
+    if (r.calls.implement === 0) requestFix(r.store, asked);
+    return work(j);
+  };
+  await runWorkTick(r.deps);
+  expect(fixRequest(r.store)).toEqual(asked);
+});
+
+test("asked for with no rounds left, the job stays and the owner is told once", async () => {
+  const r = rig({ pr: open() });
+  seedJob(r.store, { fixRounds: 3 });
+  requestFix(r.store, asked);
+  await runWorkTick(r.deps);
+  await runWorkTick(r.deps);
+  expect(r.calls.implement).toBe(0);
+  expect(jobOf(r.store).id).toBe("51");
+  expect(fixRequest(r.store)).toBeUndefined();
+  expect(r.sent).toHaveLength(1);
+});
+
+test("a taken ticket whose PR is still open is not started again; the owner hears which PR", async () => {
+  const r = rig({ pr: open(), tickets: { 60: ticket(60, { labels: ["crew-doing"] }) } });
+  r.store.setKv("work:skip", '["60"]');
+  requestTake(r.store, 60);
+  await runWorkTick(r.deps);
+  expect(r.calls.implement).toBe(0);
+  expect(takeRequests(r.store)).toEqual([]);
+  expect(r.sent).toHaveLength(1);
+  expect(r.sent[0]).toContain("PR #9");
+});
+
+test("when its PR cannot be looked up a taken ticket stays queued", async () => {
+  const r = rig({
+    tickets: { 60: ticket(60) },
+    prsOverride: {
+      find: async () => {
+        throw new Error("gh offline");
+      },
+      comments: async () => [],
+      viewer: async () => "crew",
+    },
+  });
+  requestTake(r.store, 60);
+  await runWorkTick(r.deps);
+  expect(r.calls.implement).toBe(0);
+  expect(takeRequests(r.store)).toEqual([60]);
+});
+
+test("a ticket taken while the crew was on it is not done twice", async () => {
+  const r = rig({ pr: open({ state: "merged" }), tickets: { 51: ticket(51) } });
+  seedJob(r.store);
+  requestTake(r.store, 51);
+  await runWorkTick(r.deps);
+  expect(takeRequests(r.store)).toEqual([]);
 });

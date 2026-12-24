@@ -18,6 +18,10 @@ type Comment = Row & {
   updated_at: string;
   issue_url?: string;
   pull_request_url?: string;
+  path?: string;
+  line?: number | null;
+  original_line?: number | null;
+  diff_hunk?: string;
 };
 type Review = Row & { state: string; submitted_at?: string };
 
@@ -28,6 +32,8 @@ const REVIEW_STATES: Record<string, InboxEvent["reviewState"]> = {
   CHANGES_REQUESTED: "changes_requested",
   COMMENTED: "commented",
 };
+/** The end of a diff hunk, which is the code an inline comment is about. */
+const lastLines = (hunk: string) => hunk.split("\n").slice(-6).join("\n").slice(-600);
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
 const lastNumber = (url: string | undefined) => Number(/(\d+)$/.exec(url ?? "")?.[1] ?? 0);
 
@@ -115,6 +121,9 @@ export async function collectEvents(d: {
           ...base(c, prefix, n, await titleOf(n)),
           kind: kind === "ticket_comment" && c.html_url.includes("/pull/") ? "pr_comment" : kind,
           createdAt: c.created_at,
+          ...(c.path ? { path: c.path } : {}),
+          ...((c.line ?? c.original_line) ? { line: (c.line ?? c.original_line) as number } : {}),
+          ...(c.diff_hunk ? { hunk: lastLines(c.diff_hunk) } : {}),
         });
       }
       return [out, next] as [InboxEvent[], number];

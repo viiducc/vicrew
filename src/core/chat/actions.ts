@@ -3,7 +3,8 @@ import type { Channel, ChannelName, ChatHandlers, ChatInput } from "../../adapte
 import type { Runner } from "../../util/exec";
 import { checkAccess, ghNeed, resolveAccess } from "../access";
 import type { Profile } from "../config";
-import { dropHidden, type Lang, shortRepo } from "../format";
+import { describeEvents } from "../events/describe";
+import { type Lang, shortRepo } from "../format";
 import { checkCommand, recordDenied, redactUrls } from "../guard";
 import { requestFix, requestTake } from "../requests";
 import type { Store } from "../state";
@@ -21,8 +22,13 @@ export type ChatDeps = {
   runner: Runner;
   now: () => number;
   log: (m: string) => void;
-  /** Answers a stored question in the chat it was asked in. */
-  answer?: (q: { channel: ChannelName; text: string; card: StoredCard; replyTo?: string }) => Promise<void>;
+  /** Answers a stored question in the chat it was asked in. True when the owner got an answer. */
+  answer?: (q: {
+    channel: ChannelName;
+    text: string;
+    card: StoredCard;
+    replyTo?: string;
+  }) => Promise<boolean>;
   /** Handles what the owner writes. */
   text?: (i: Extract<ChatInput, { kind: "text" }> & { channel: ChannelName }) => Promise<void>;
 };
@@ -89,17 +95,22 @@ async function post(d: ChatDeps, p: Profile, card: StoredCard, a: StoredAction):
     card.repo,
     `--body=${text}\n\n${replyMarker(a.id)}`,
   ];
-  const rules = checkCommand(cmd, workGuardOpts(p));
-  const v = rules.allow ? await checkAccess(cmd, { table: resolveAccess(p), runner: d.runner }) : rules;
+  // without the owner's words: the rules judge commands, and the log must not keep what was written
+  const bare = [...cmd.slice(0, -1), "--body="];
+  const rules = checkCommand(bare, workGuardOpts(p));
+  const v = rules.allow ? await checkAccess(bare, { table: resolveAccess(p), runner: d.runner }) : rules;
   if (!v.allow) {
-    recordDenied(d.store, d.now, v.rule, cmd.slice(0, -1)); // without the owner's words
+    recordDenied(d.store, d.now, v.rule, bare);
     const why =
       v.rule === "repo-access"
         ? vi
           ? `vicrew không được phép ghi vào ${card.repo}`
           : `vicrew may not write to ${card.repo}`
         : v.reason;
-    return { state: "closed", result: `⛔ ${vi ? "Chưa đăng" : "Not posted"}: ${why}` };
+    return {
+      state: "open", // the owner may allow it and try again
+      result: vi ? `⛔ Chưa đăng: ${why}. Nội dung vẫn còn.` : `⛔ Not posted: ${why}. Your text is kept.`,
+    };
   }
   const r = await d.runner(cmd, { timeoutMs: 60_000 });
   if (r.code === 0) return done;
@@ -116,8 +127,10 @@ function take(d: ChatDeps, p: Profile, card: StoredCard): Outcome {
   const vi = d.lang === "vi";
   if (!p.work.enabled)
     return { state: "closed", result: vi ? "⛔ Tự làm ticket đang tắt" : "⛔ The work loop is off" };
-  requestTake(d.store, card.number);
   const job = readJob(d.store);
+  if (job?.id === String(card.number))
+    return { state: "done", result: vi ? "▶️ Đang làm ticket này rồi" : "▶️ Already working on this ticket" };
+  requestTake(d.store, card.number);
   const when =
     jobsToday(d.store, d.now()) >= p.work.maxJobsPerDay
       ? vi
@@ -142,13 +155,12 @@ function fix(d: ChatDeps, p: Profile, card: StoredCard): Outcome {
         ? "⛔ Không sửa được nữa: việc này đã xong hoặc hết số vòng sửa"
         : "⛔ This can no longer be fixed: the job ended or has no rounds left",
     };
-  const feedback = [...card.events]
-    .reverse()
-    .map((e) => ({ who: e.author, body: dropHidden(e.body).trim() }))
-    .filter((e) => e.body)
-    .map((e) => `${e.who}:\n${e.body}`)
-    .join("\n\n")
-    .slice(0, MAX_FEEDBACK);
+  const feedback = describeEvents(card.events, MAX_FEEDBACK);
+  if (!feedback)
+    return {
+      state: "closed",
+      result: vi ? "⛔ Không có nội dung nào để sửa" : "⛔ There is nothing to fix in these comments",
+    };
   requestFix(d.store, { repo: card.repo, number: card.number, feedback });
   return {
     state: "done",
@@ -177,8 +189,8 @@ async function perform(
   const vi = d.lang === "vi";
   if (a.kind === "ignore") return { state: "done", result: vi ? "Đã bỏ qua" : "Ignored" };
   if (a.kind === "ask") {
-    await d.answer?.({ channel: from.channel, text: a.text ?? "", card, replyTo: from.messageRef });
-    return { state: "done" };
+    const q = { channel: from.channel, text: a.text ?? "", card, replyTo: from.messageRef };
+    return { state: (await d.answer?.(q)) ? "done" : "open" };
   }
   let p: Profile;
   try {
@@ -210,6 +222,10 @@ export async function runAction(
     return;
   }
   if (i.messageRef) d.cards.sentAs(card.id, i.channel, i.messageRef);
+  if (i.text !== undefined && !i.text.trim()) {
+    await say(vi ? "Nội dung đang trống, chưa đăng gì." : "The text is empty, so nothing was posted.");
+    return;
+  }
   if (!d.cards.begin(before.id, i.text)) {
     await refresh(d, card.id);
     await say(

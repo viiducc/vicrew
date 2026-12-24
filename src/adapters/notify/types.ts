@@ -6,7 +6,8 @@ export type ChannelName = "zalo" | "discord";
 
 /** `id` is an opaque random id; what it does is stored on our side. */
 export type CardButton = { id: string; label: string };
-export type Card = { text: string; url?: string; buttons: CardButton[] };
+/** `foot` stands below the text and is never cut: what came of a button, or how much will be posted. */
+export type Card = { text: string; foot?: string; url?: string; buttons: CardButton[] };
 
 /** `messageRef` is the message the input came with: the card for a tap, the owner's own message for text. */
 export type ChatInput =

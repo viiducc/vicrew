@@ -22,6 +22,7 @@ export type StoredCard = {
   number: number;
   isPr: boolean;
   text: string;
+  foot?: string;
   url: string;
   events: InboxEvent[];
   createdAt: number;

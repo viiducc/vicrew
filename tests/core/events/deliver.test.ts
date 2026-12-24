@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Card, Channel } from "../../../src/adapters/notify/types";
-import { Cards } from "../../../src/core/chat/cards";
+import { type ActionKind, Cards } from "../../../src/core/chat/cards";
 import { deliverEvents } from "../../../src/core/events/deliver";
 import { Inbox } from "../../../src/core/events/inbox";
 import type { InboxEvent } from "../../../src/core/events/types";
@@ -20,7 +20,7 @@ function rig(o: { dailyCap?: number; path?: string } = {}) {
   const sent: string[] = [];
   const logs: string[] = [];
   const summarized: string[][] = [];
-  const st = { now: T0, down: false, refuse: "" };
+  const st = { now: T0, down: false, refuse: "", kinds: ["reply", "ignore"] as ActionKind[] };
   let id = 0;
   const shown: { card: Card; key?: string }[] = [];
   const send = async (t: string) => {
@@ -42,6 +42,7 @@ function rig(o: { dailyCap?: number; path?: string } = {}) {
     channels,
     shown,
     cards: () => new Cards(store, () => st.now),
+    dump: () => JSON.stringify(store.db.query("SELECT card FROM cards").all()),
     sent,
     logs,
     summarized,
@@ -74,7 +75,7 @@ function rig(o: { dailyCap?: number; path?: string } = {}) {
         store,
         channels,
         cards: new Cards(store, () => st.now),
-        offer: () => ["reply", "ignore"],
+        offer: () => st.kinds,
         summarizer: {
           summarize: async (texts) => {
             summarized.push(texts.map((t) => t.body));
@@ -295,4 +296,14 @@ test("one working channel is enough; the other is logged and not sent old cards 
   expect(got).toBe(1);
   expect(r.sent).toEqual([]);
   expect(r.logs.join()).toContain("not sent to zalo");
+});
+
+test("a card without buttons keeps no comment text", async () => {
+  const r = rig();
+  r.st.kinds = [];
+  r.add(1);
+  r.st.now += 60 * SEC;
+  await r.run();
+  expect(r.sent).toHaveLength(1);
+  expect(r.dump()).not.toContain("private words");
 });

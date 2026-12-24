@@ -74,7 +74,7 @@ export class ZaloNotifier implements Channel {
 
   /** Zalo has no buttons, so a card is its text and its link. */
   async sendCard(c: Card): Promise<{ ok: boolean; error?: string }> {
-    return this.send(c.url ? `${c.text}\n\n${c.url}` : c.text);
+    return this.send([c.text, c.foot, c.url].filter(Boolean).join("\n\n"));
   }
 
   async send(text: string): Promise<{ ok: boolean; error?: string }> {

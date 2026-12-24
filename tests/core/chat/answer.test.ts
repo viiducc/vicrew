@@ -5,6 +5,7 @@ import { runAction } from "../../../src/core/chat/actions";
 import { type AnswerDeps, withAnswers } from "../../../src/core/chat/answer";
 import { Cards } from "../../../src/core/chat/cards";
 import { type Profile, ProfileSchema } from "../../../src/core/config";
+import type { InboxEvent } from "../../../src/core/events/types";
 import { takeRequests } from "../../../src/core/requests";
 import { Store } from "../../../src/core/state";
 import type { Runner } from "../../../src/util/exec";
@@ -25,6 +26,7 @@ function rig() {
   const store = new Store(":memory:");
   const st = {
     now: Date.UTC(2026, 11, 13, 3),
+    down: false,
     reply: "All good." as string | undefined | (() => Promise<string>),
     tickets: {} as Record<number, Ticket>,
   };
@@ -32,6 +34,7 @@ function rig() {
   const cmds: string[][] = [];
   const shown: { card: Card; replyTo?: string }[] = [];
   const prompts: string[] = [];
+  const logs: string[] = [];
   const runner: Runner = async (cmd) => {
     cmds.push(cmd);
     const comments = Array.from({ length: 25 }, (_, i) => ({
@@ -53,6 +56,7 @@ function rig() {
       return { ok: true };
     },
     sendCard: async (card, o) => {
+      if (st.down) return { ok: false, error: "HTTP 500" };
       shown.push({ card, ...(o?.replyTo ? { replyTo: o.replyTo } : {}) });
       return { ok: true, messageRef: `b${++n}` };
     },
@@ -66,7 +70,7 @@ function rig() {
     channels: [channel],
     runner,
     now: () => st.now,
-    log: () => {},
+    log: (m) => void logs.push(m),
     ask: async (p) => {
       prompts.push(p);
       return typeof st.reply === "function" ? st.reply() : st.reply;
@@ -76,7 +80,7 @@ function rig() {
     overview: async () => "2 open PRs",
   };
   const d = withAnswers(deps);
-  const eventCard = (repo = "acme/shop-app", number = 128) => {
+  const eventCard = (repo = "acme/shop-app", number = 128, over: Partial<InboxEvent> = {}) => {
     const { card } = cards.create(
       {
         repo,
@@ -96,6 +100,7 @@ function rig() {
             authorIsBot: false,
             body: "wrong total",
             createdAt: "2026-12-13T00:00:00Z",
+            ...over,
           },
         ],
       },
@@ -116,7 +121,7 @@ function rig() {
     return runAction(d, { channel: "discord", messageRef: `b${n}`, actionId: b?.id ?? "" });
   };
   const posts = () => cmds.filter((c) => c[2] === "comment");
-  return { d, st, store, cmds, posts, shown, prompts, eventCard, text, tap };
+  return { d, st, store, cards, cmds, posts, shown, prompts, logs, eventCard, text, tap };
 }
 const labels = (c?: { card: Card }) => c?.card.buttons.map((b) => b.label);
 
@@ -155,7 +160,7 @@ test("a long text is shown shortened, with how much will be posted", async () =>
   r.eventCard();
   await r.text("x".repeat(1900), "c128");
   expect(r.shown[0]?.card.text.match(/x/g)?.length).toBeLessThanOrEqual(1500);
-  expect(r.shown[0]?.card.text).toContain("1900");
+  expect(r.shown[0]?.card.foot).toContain("1900");
 });
 
 test("a card of a read-only repo is answered directly, with nothing to post", async () => {
@@ -244,4 +249,56 @@ test("questions are answered one after another, while buttons still work at once
   expect(r.prompts).toHaveLength(2);
   release();
   await b;
+});
+
+test("a question without an answer can be asked again, or posted after all", async () => {
+  const r = rig();
+  r.eventCard();
+  await r.text("is this urgent?", "c128");
+  r.st.reply = undefined;
+  await r.tap("Ask the bot", 0);
+  expect(r.shown.at(-1)?.card.text).toContain("could not answer");
+  r.st.reply = "All good.";
+  r.st.down = true;
+  await r.tap("Ask the bot", 0);
+  expect(r.logs.join()).toContain("HTTP 500");
+  r.st.down = false;
+  await r.tap("Ask the bot", 0);
+  expect(r.shown.at(-1)?.card.text).toBe("All good.");
+  await r.tap("Post to GitHub", 0);
+  expect(r.posts()).toEqual([]);
+});
+
+test("the model gets inline comments with their line, and knows which buttons will be shown", async () => {
+  const r = rig();
+  r.eventCard("acme/shop-app", 128, {
+    kind: "review_comment",
+    body: "wrong total",
+    path: "src/a.ts",
+    line: 12,
+    hunk: "+sum()",
+  });
+  await r.text("what is wrong?", "c128");
+  await r.tap("Ask the bot");
+  expect(r.prompts[0]).toContain("on src/a.ts line 12:\nwrong total");
+  expect(r.prompts[0]).toContain("BUTTONS SHOWN BELOW YOUR ANSWER: Reply");
+  await r.text("anything open?");
+  expect(r.prompts[1]).toContain("BUTTONS SHOWN BELOW YOUR ANSWER: none");
+});
+
+test("a PR in the tracker's own repo is not taken for a ticket", async () => {
+  const r = rig();
+  r.eventCard("acme/shop-tickets", 128);
+  r.st.tickets[128] = {
+    id: "acme/shop-tickets#128",
+    title: "Discount",
+    url: "https://github.com/t/128",
+    labels: [],
+    updatedAt: "",
+    body: "b",
+    open: true,
+  };
+  await r.text("what about #128?");
+  expect(labels(r.shown.at(-1))).toEqual(["Reply"]);
+  expect(r.cmds.at(-1)?.slice(0, 3)).toEqual(["gh", "pr", "view"]);
 });

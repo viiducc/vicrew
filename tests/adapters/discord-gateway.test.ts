@@ -269,3 +269,17 @@ test("a slow or failing input does not hold back the next one", async () => {
   expect(c.order.filter((o) => o.input)).toHaveLength(3);
   expect(c.log.join()).toContain("boom");
 });
+
+test("a resume address that stays dead is given up for the main one", async () => {
+  const g = gateway();
+  await g.say(HELLO);
+  await g.say(READY);
+  for (const ms of [1000, 2000, 4000]) {
+    await g.drop(1006);
+    await g.fire(ms);
+  }
+  expect(g.sockets[2]?.url).toStartWith("wss://resume.example");
+  expect(g.sockets[3]?.url).toStartWith("wss://gateway.discord.gg");
+  await g.say(HELLO);
+  expect(g.sockets[3]?.sent[0]?.op).toBe(2);
+});

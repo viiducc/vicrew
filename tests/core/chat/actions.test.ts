@@ -89,7 +89,10 @@ function rig() {
     now: () => st.now,
     log: (m) => void logs.push(m),
   };
-  const make = (kinds: ActionKind[], over: { isPr?: boolean; repo?: string; number?: number } = {}) => {
+  const make = (
+    kinds: ActionKind[],
+    over: { isPr?: boolean; repo?: string; number?: number; events?: InboxEvent[] } = {},
+  ) => {
     const { actions } = cards.create(
       {
         repo: "acme/shop-app",
@@ -112,7 +115,8 @@ function rig() {
       ...(text === undefined ? {} : { text }),
     });
   const posts = () => cmds.filter((c) => c[2] === "comment");
-  return { d, st, store, cards, cmds, posts, updates, said, logs, make, act };
+  const last = () => [updates.at(-1)?.text, updates.at(-1)?.foot].join("\n\n");
+  return { d, st, store, cards, cmds, posts, updates, last, said, logs, make, act };
 }
 
 test("a reply is posted as written, once, and the card says so", async () => {
@@ -131,7 +135,7 @@ test("a reply is posted as written, once, and the card says so", async () => {
     ],
   ]);
   expect(replyMarker("x")).toMatch(/^<!-- vicrew-reply:[0-9a-f]{12} -->$/);
-  expect(r.updates.at(-1)?.text).toContain("✅");
+  expect(r.last()).toContain("✅");
   expect(r.updates.at(-1)?.buttons.map((b) => b.label)).toEqual(["Fix", "Ignore"]);
   await r.act(a("reply"), "again");
   expect(r.posts()).toHaveLength(1);
@@ -154,7 +158,7 @@ test("when posting fails the text is kept for the next try, which looks for the 
   expect(formFor(r.d, a("ignore").id)).toBeUndefined();
   r.st.post = { code: 1, stderr: "HTTP 502\nmore" };
   await r.act(a("reply"), "a long text");
-  expect(r.updates.at(-1)?.text).toContain("HTTP 502");
+  expect(r.last()).toContain("HTTP 502");
   expect(r.updates.at(-1)?.buttons.map((b) => b.label)).toEqual(["Reply", "Ignore"]);
   expect(formFor(r.d, a("reply").id)?.value).toBe("a long text");
   // it had arrived after all
@@ -162,7 +166,7 @@ test("when posting fails the text is kept for the next try, which looks for the 
   r.st.found = JSON.stringify([{ body: `a long text\n\n${replyMarker(a("reply").id)}` }]);
   await r.act(a("reply"), "a long text");
   expect(r.posts()).toHaveLength(1);
-  expect(r.updates.at(-1)?.text).toContain("✅");
+  expect(r.last()).toContain("✅");
 });
 
 test("if GitHub cannot say whether the first try arrived, nothing is posted", async () => {
@@ -173,7 +177,7 @@ test("if GitHub cannot say whether the first try arrived, nothing is posted", as
   r.st.lookup = 1;
   await r.act(a("reply"), "x");
   expect(r.posts()).toHaveLength(1);
-  expect(r.updates.at(-1)?.text).toContain("check GitHub");
+  expect(r.last()).toContain("check GitHub");
   expect(r.updates.at(-1)?.buttons).toHaveLength(1);
 });
 
@@ -199,10 +203,14 @@ test("access is checked against the profile as it is now", async () => {
     });
   await r.act(a("reply"), "secret plan");
   expect(r.posts()).toEqual([]);
-  expect(r.updates.at(-1)?.text).toContain("may not write to acme/shop-app");
+  expect(r.last()).toContain("may not write to acme/shop-app");
   const denied = r.store.eventsBetween(0, T0 + 1).filter((e) => e.kind === "guard_denied");
   expect(denied).toHaveLength(1);
   expect(JSON.stringify(denied) + r.logs.join()).not.toContain("secret plan");
+  expect(formFor(r.d, a("reply").id)?.value).toBe("secret plan"); // allowed again later, it can still go out
+  r.st.profile = () => profileWith();
+  await r.act(a("reply"), "secret plan");
+  expect(r.posts()).toHaveLength(1);
 });
 
 test("a profile that cannot be read stops everything", async () => {
@@ -215,7 +223,7 @@ test("a profile that cannot be read stops everything", async () => {
   await r.act(a("take"));
   expect(r.cmds).toEqual([]);
   expect(takeRequests(r.store)).toEqual([]);
-  expect(r.updates.at(-1)?.text).toContain("vicrew doctor");
+  expect(r.last()).toContain("vicrew doctor");
 });
 
 test("ignore closes the card and touches nothing", async () => {
@@ -233,14 +241,14 @@ test("take asks the work loop and says when it will start", async () => {
   const t = { isPr: false, repo: "acme/shop-tickets", number: 51 };
   await r.act(r.make(["take"], t)("take"));
   expect(takeRequests(r.store)).toEqual([51]);
-  expect(r.updates.at(-1)?.text).toContain("within a few minutes");
+  expect(r.last()).toContain("within a few minutes");
   r.store.setKv("work:job", JSON.stringify(job));
   await r.act(r.make(["take"], { ...t, number: 52 })("take"));
-  expect(r.updates.at(-1)?.text).toContain("after ticket #51");
+  expect(r.last()).toContain("after ticket #51");
   r.store.setKv("work:job", "");
   r.store.setKv("work:day:2026-12-13", "2");
   await r.act(r.make(["take"], { ...t, number: 53 })("take"));
-  expect(r.updates.at(-1)?.text).toContain("tomorrow");
+  expect(r.last()).toContain("tomorrow");
   expect(takeRequests(r.store)).toEqual([51, 52, 53]);
   r.st.profile = () => profileWith({ work: { enabled: false } });
   await r.act(r.make(["take"], { ...t, number: 54 })("take"));
@@ -260,7 +268,7 @@ test("fix hands over the visible words of the comments, if the job still stands"
   s.store.setKv("work:job", JSON.stringify({ ...job, fixRounds: 3 }));
   await s.act(s.make(["fix"])("fix"));
   expect(fixRequest(s.store)).toBeUndefined();
-  expect(s.updates.at(-1)?.text).toContain("no longer");
+  expect(s.last()).toContain("no longer");
 });
 
 test("an old or made-up button does nothing and says so", async () => {
@@ -292,4 +300,55 @@ test("GitHub writes go one at a time while reads pass", async () => {
   expect(log.at(-1)).toBe("gh pr comment");
   free.shift()?.();
   await b;
+});
+
+test("the owner's own words are not judged by the command rules", async () => {
+  const r = rig();
+  const a = r.make(["reply"]);
+  r.st.profile = () =>
+    profileWith({
+      work: {
+        enabled: true,
+        repos: ["acme/shop-app"],
+        repoPaths: { "acme/shop-app": "/x" },
+        extraDeny: ["deploy"],
+      },
+    });
+  await r.act(a("reply"), "please deploy it on Monday");
+  expect(r.posts()).toHaveLength(1);
+});
+
+test("an empty text posts nothing and does not erase what was kept", async () => {
+  const r = rig();
+  const a = r.make(["reply"]);
+  r.st.post = { code: 1, stderr: "HTTP 502" };
+  await r.act(a("reply"), "a long text");
+  await r.act(a("reply"), "  \n");
+  expect(r.posts()).toHaveLength(1);
+  expect(r.said.at(-1)).toContain("empty");
+  expect(r.cards.action(a("reply").id)).toMatchObject({ state: "open", text: "a long text" });
+  expect(r.cards.action(a("reply").id)?.result).toContain("HTTP 502");
+});
+
+test("taking the ticket the crew is on queues nothing", async () => {
+  const r = rig();
+  r.store.setKv("work:job", JSON.stringify(job));
+  await r.act(r.make(["take"], { isPr: false, repo: "acme/shop-tickets", number: 51 })("take"));
+  expect(takeRequests(r.store)).toEqual([]);
+  expect(r.last()).toContain("Already");
+});
+
+test("a fix says which line each comment is about; without words there is nothing to fix", async () => {
+  const r = rig();
+  r.store.setKv("work:job", JSON.stringify(job));
+  const events: InboxEvent[] = [
+    { ...event("wrong"), kind: "review_comment", path: "src/a.ts", line: 12, hunk: "+sum()" },
+  ];
+  await r.act(r.make(["fix"], { events })("fix"));
+  expect(fixRequest(r.store)?.feedback).toBe("lan, on src/a.ts line 12:\nwrong\nThe code there:\n+sum()");
+  const s = rig();
+  s.store.setKv("work:job", JSON.stringify(job));
+  await s.act(s.make(["fix"], { events: [event("<!-- x -->")] })("fix"));
+  expect(fixRequest(s.store)).toBeUndefined();
+  expect(s.last()).toContain("nothing to fix");
 });

@@ -1,7 +1,7 @@
 import type { Card, Channel, ChatHandlers, ChatInput } from "../types";
 import { splitMessage } from "../zalo";
 import { type GatewayNet, runGateway } from "./gateway";
-import { toDiscord } from "./render";
+import { shorten, toDiscord } from "./render";
 import type { DiscordRest } from "./rest";
 
 const MAX = 2000;
@@ -177,8 +177,9 @@ export class DiscordChannel implements Channel {
       ...c.buttons.map((b) => ({ type: 2, style: 2, label: b.label.slice(0, 80), custom_id: b.id })),
       ...(c.url ? [{ type: 2, style: 5, label: "GitHub", url: c.url }] : []),
     ];
+    const foot = c.foot ? `\n\n${shorten(c.foot, MAX / 2)}` : "";
     return {
-      content: toDiscord(this.split(c.text)[0] ?? ""),
+      content: `${shorten(c.text, MAX - foot.length)}${foot}`,
       components: buttons.length ? [{ type: 1, components: buttons }] : [],
     };
   }

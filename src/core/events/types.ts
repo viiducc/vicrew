@@ -13,5 +13,9 @@ export type InboxEvent = {
   authorIsBot: boolean;
   body: string;
   createdAt: string;
+  /** Where an inline comment stands: the file, the line, and the last lines of code above it. */
+  path?: string;
+  line?: number;
+  hunk?: string;
   reviewState?: "approved" | "changes_requested" | "commented";
 };
