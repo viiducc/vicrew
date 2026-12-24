@@ -95,3 +95,11 @@ test("multi-part: a failure after part 1 resumes at part 2 on retry (no duplicat
   expect(sent).toEqual(["part1", "part2", "part3"]);
   expect(store.getKv("notify:count:2026-12-13")).toBe("3");
 });
+
+test("sends started together go one at a time: the cap holds, and a failed one does not block the next", async () => {
+  const { g, sent } = setup(1, true);
+  const r = await Promise.all([g.send("a"), g.send("b"), g.send("c")]);
+  expect(r.map((x) => x.ok)).toEqual([false, true, false]);
+  expect(r[2]?.error).toContain("daily cap");
+  expect(sent).toEqual(["b"]);
+});

@@ -25,6 +25,10 @@ function harness(
     reportTimeoutMs?: number;
     work?: () => Promise<void>;
     workEveryTicks?: number;
+    review?: () => Promise<void>;
+    events?: () => Promise<void>;
+    onLastTick?: () => void;
+    logs?: string[];
   } = {},
 ) {
   let now = startMs;
@@ -36,7 +40,11 @@ function harness(
   const sleep = async (ms: number) => {
     now += ms;
     ticks++;
-    if (ticks >= max) ac.abort();
+    await Bun.sleep(0); // let jobs that run next to the ticker finish
+    if (ticks >= max) {
+      o.onLastTick?.();
+      ac.abort();
+    }
   };
   const run = () =>
     runDaemon({
@@ -47,10 +55,12 @@ function harness(
       sleep,
       signal: ac.signal,
       dir,
-      log: () => {},
+      log: (m) => void o.logs?.push(m),
       ...(o.visual ? { visual: o.visual } : {}),
       ...(o.reportTimeoutMs ? { reportTimeoutMs: o.reportTimeoutMs } : {}),
       ...(o.work ? { work: o.work, workEveryTicks: o.workEveryTicks ?? 1 } : {}),
+      ...(o.review ? { review: o.review, reviewEveryTicks: 1 } : {}),
+      ...(o.events ? { events: o.events } : {}),
     });
   return { run, store, dir };
 }
@@ -189,4 +199,74 @@ test("work runs every N ticks, and a work failure never stops the daemon or the 
   await h.run();
   expect(works).toBe(3); // ticks 1, 4, 7
   expect(sent).toBe(1);
+});
+
+test("a long work job does not hold back events or the daily report", async () => {
+  let events = 0;
+  let sent = 0;
+  let release = () => {};
+  const h = harness(vn(12, 6, 58), async () => void sent++, {
+    ticks: 6,
+    work: () =>
+      new Promise<void>((r) => {
+        release = r;
+      }),
+    events: async () => void events++,
+    onLastTick: () => release(),
+  });
+  await h.run();
+  expect(events).toBe(3); // ticks 1, 3, 5
+  expect(sent).toBe(1);
+});
+
+test("a job still running is not started twice, and a missed turn starts right after it ends", async () => {
+  let ticks = 0;
+  const starts: number[] = [];
+  let release = () => {};
+  const h = harness(vn(12, 6, 0), async () => {}, {
+    ticks: 6,
+    work: () => {
+      starts.push(ticks);
+      return starts.length === 1
+        ? new Promise<void>((r) => {
+            release = r;
+          })
+        : Promise.resolve();
+    },
+    workEveryTicks: 3, // due on ticks 1 and 4
+    events: async () => {
+      ticks += 2;
+      if (ticks === 6) release(); // during tick 5, so tick 6 picks up the missed turn
+    },
+  });
+  await h.run();
+  expect(starts).toHaveLength(2);
+});
+
+test("work and review never overlap", async () => {
+  let running = 0;
+  let most = 0;
+  const job = async () => {
+    most = Math.max(most, ++running);
+    await Bun.sleep(3);
+    running--;
+  };
+  await harness(vn(12, 6, 0), async () => {}, { ticks: 8, work: job, review: job }).run();
+  expect(most).toBe(1);
+  expect(running).toBe(0); // the daemon waits for running jobs before it ends
+});
+
+test("a failing job is logged by name and runs again", async () => {
+  let n = 0;
+  const logs: string[] = [];
+  await harness(vn(12, 6, 0), async () => {}, {
+    ticks: 3,
+    logs,
+    events: async () => {
+      n++;
+      throw new Error("boom");
+    },
+  }).run();
+  expect(n).toBe(2);
+  expect(logs.filter((l) => l.includes("events") && l.includes("boom"))).toHaveLength(2);
 });

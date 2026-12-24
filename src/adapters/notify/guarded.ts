@@ -9,6 +9,7 @@ const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 export class GuardedNotifier implements Notifier {
   private now: () => number;
   private split: (text: string) => string[];
+  private last: Promise<unknown> = Promise.resolve();
 
   constructor(
     private inner: Notifier,
@@ -20,7 +21,14 @@ export class GuardedNotifier implements Notifier {
   }
 
   /** Sends part by part. A part sent in the last 24h is skipped, so a retry after a partial failure resumes where it stopped. */
-  async send(text: string): Promise<{ ok: boolean; error?: string }> {
+  send(text: string): Promise<{ ok: boolean; error?: string }> {
+    // one at a time: jobs run side by side, and the cap is read before and written after each send
+    const mine = this.last.then(() => this.sendParts(text));
+    this.last = mine.catch(() => {});
+    return mine;
+  }
+
+  private async sendParts(text: string): Promise<{ ok: boolean; error?: string }> {
     for (const part of this.split(text)) {
       if (part.trim() === "") continue;
       const now = this.now();

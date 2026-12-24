@@ -62,6 +62,8 @@ export type DaemonDeps = {
   workEveryTicks?: number;
   review?: () => Promise<void>;
   reviewEveryTicks?: number;
+  events?: () => Promise<void>;
+  eventsEveryTicks?: number;
 };
 
 const TICK_MS = 60_000;
@@ -78,6 +80,10 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
 }
 
+/**
+ * One 60-second ticker that starts each due job without waiting for the others. A job never overlaps
+ * itself; one that comes due while it runs starts at the first tick after it ends.
+ */
 export async function runDaemon(d: DaemonDeps): Promise<void> {
   const now = d.now ?? Date.now;
   const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -85,64 +91,75 @@ export async function runDaemon(d: DaemonDeps): Promise<void> {
   const log = d.log ?? ((m: string) => console.log(`${new Date().toISOString()} ${m}`));
   const timeoutMs = d.reportTimeoutMs ?? 300_000;
 
-  let tick = 0;
-  while (!d.signal?.aborted) {
-    try {
-      const t = now();
-      const today = localDate(t, d.profile.timezone);
-      const lastSent = d.store.getKv("lastReportDate");
-      const due = shouldSendDailyReport(t, {
-        tz: d.profile.timezone,
-        time: d.profile.report.time,
-        ...(lastSent ? { lastSentDate: lastSent } : {}),
-      });
-      const raw = d.store.getKv("report:fail");
-      const fail: FailState =
-        raw && (JSON.parse(raw) as FailState).date === today
-          ? (JSON.parse(raw) as FailState)
-          : { date: today, n: 0, nextAt: 0, gaveUp: false };
+  const report = async () => {
+    const t = now();
+    const today = localDate(t, d.profile.timezone);
+    const lastSent = d.store.getKv("lastReportDate");
+    const due = shouldSendDailyReport(t, {
+      tz: d.profile.timezone,
+      time: d.profile.report.time,
+      ...(lastSent ? { lastSentDate: lastSent } : {}),
+    });
+    const raw = d.store.getKv("report:fail");
+    const fail: FailState =
+      raw && (JSON.parse(raw) as FailState).date === today
+        ? (JSON.parse(raw) as FailState)
+        : { date: today, n: 0, nextAt: 0, gaveUp: false };
+    if (!due || fail.gaveUp || t < fail.nextAt) return;
 
-      if (due && !fail.gaveUp && t >= fail.nextAt) {
-        visual.setState("reporter", "working", "daily report");
-        try {
-          await withTimeout(d.sendReport(), timeoutMs);
-          d.store.setKv("lastReportDate", today);
-          d.store.setKv("report:fail", "");
-          visual.setState("reporter", "idle");
-          log("daily report sent");
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          fail.n += 1;
-          visual.setState("reporter", "blocked", "daily report failed");
-          if (fail.n >= MAX_ATTEMPTS) {
-            fail.gaveUp = true;
-            d.store.addEvent({ ts: t, kind: "report_failed", detail: msg });
-            log(`daily report failed ${fail.n} times, giving up for ${today}: ${msg}`);
-          } else {
-            fail.nextAt = t + (BACKOFF_MS[fail.n - 1] ?? BACKOFF_MS[BACKOFF_MS.length - 1] ?? 0);
-            log(`daily report failed (attempt ${fail.n}), retrying later: ${msg}`);
-          }
-          d.store.setKv("report:fail", JSON.stringify(fail));
-        }
-      }
+    visual.setState("reporter", "working", "daily report");
+    try {
+      await withTimeout(d.sendReport(), timeoutMs);
+      d.store.setKv("lastReportDate", today);
+      d.store.setKv("report:fail", "");
+      visual.setState("reporter", "idle");
+      log("daily report sent");
     } catch (e) {
-      log(`daemon tick error: ${e instanceof Error ? e.message : String(e)}`);
+      const msg = e instanceof Error ? e.message : String(e);
+      fail.n += 1;
+      visual.setState("reporter", "blocked", "daily report failed");
+      if (fail.n >= MAX_ATTEMPTS) {
+        fail.gaveUp = true;
+        d.store.addEvent({ ts: t, kind: "report_failed", detail: msg });
+        log(`daily report failed ${fail.n} times, giving up for ${today}: ${msg}`);
+      } else {
+        fail.nextAt = t + (BACKOFF_MS[fail.n - 1] ?? BACKOFF_MS[BACKOFF_MS.length - 1] ?? 0);
+        log(`daily report failed (attempt ${fail.n}), retrying later: ${msg}`);
+      }
+      d.store.setKv("report:fail", JSON.stringify(fail));
     }
-    if (d.work && tick % (d.workEveryTicks ?? 2) === 0) {
+  };
+
+  type Part = { name: string; every: number; run: () => Promise<void>; due: boolean };
+  const part = (name: string, run: (() => Promise<void>) | undefined, every = 2): Part[] =>
+    run ? [{ name, every, run, due: false }] : [];
+  // the parts of one lane run one after another: work and review both write to GitHub, so they share one
+  const lanes: { parts: Part[]; running?: Promise<void> }[] = [
+    { parts: part("report", report, 1) },
+    { parts: [...part("work", d.work, d.workEveryTicks), ...part("review", d.review, d.reviewEveryTicks)] },
+    { parts: part("events", d.events, d.eventsEveryTicks) },
+  ];
+  const runParts = async (parts: Part[]) => {
+    for (const p of parts) {
       try {
-        await d.work();
+        await p.run();
       } catch (e) {
-        log(`work tick error: ${e instanceof Error ? e.message : String(e)}`);
+        log(`${p.name} tick error: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
-    if (d.review && tick % (d.reviewEveryTicks ?? 2) === 0) {
-      try {
-        await d.review();
-      } catch (e) {
-        log(`review tick error: ${e instanceof Error ? e.message : String(e)}`);
-      }
+  };
+
+  for (let tick = 0; !d.signal?.aborted; tick++) {
+    for (const lane of lanes) {
+      for (const p of lane.parts) if (tick % p.every === 0) p.due = true;
+      const due = lane.parts.filter((p) => p.due);
+      if (lane.running || due.length === 0) continue;
+      for (const p of due) p.due = false;
+      lane.running = runParts(due).finally(() => {
+        lane.running = undefined;
+      });
     }
-    tick++;
     await sleep(TICK_MS);
   }
+  await Promise.all(lanes.map((l) => l.running));
 }
