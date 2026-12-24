@@ -9,6 +9,7 @@ import { bunRunner, type Runner } from "../util/exec";
 import type { ChatDeps } from "./chat/actions";
 import { withAnswers } from "./chat/answer";
 import { Cards } from "./chat/cards";
+import { withNumbers } from "./chat/numbers";
 import type { Composed } from "./compose";
 import { type Profile, verdictMarker } from "./config";
 import type { EventsDeps } from "./events/tick";
@@ -102,7 +103,7 @@ export function composeChat(
   runner: Runner = bunRunner,
 ): ChatDeps {
   const knowledge = new Knowledge(join(dir, "knowledge"));
-  return withAnswers({
+  const answering = withAnswers({
     ask: (prompt) => askClaude(runner, { prompt, model: profile.chat.model }),
     notes: (q) => knowledge.search(q),
     ticket: (n) => c.tracker.get(n),
@@ -116,4 +117,5 @@ export function composeChat(
     now: Date.now,
     log,
   });
+  return withNumbers(answering);
 }
