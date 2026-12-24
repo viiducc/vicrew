@@ -605,3 +605,40 @@ test("a gh warning line is not shown as the reason a PR could not be opened", as
   await runWorkTick(r.deps);
   expect(r.sent.at(-1)).toContain("real reason");
 });
+
+const OFFLINE =
+  "fatal: unable to access 'https://user:TOKEN123@github.com/o/web.git/': Could not resolve host: github.com";
+test("a push that fails for the network is tried again without a new worker run", async () => {
+  for (const o of [
+    { items: [item(51)] },
+    { pr: open(), comments: [verdict("BLOCK: x")] },
+    { pr: open({ mergeable: "CONFLICTING" }) },
+  ]) {
+    const opts: Parameters<typeof rig>[0] = { ...o, pushError: OFFLINE };
+    const r = rig(opts);
+    if (!opts.items) seedJob(r.store);
+    for (let i = 0; i < 3; i++) {
+      const err = await runWorkTick(r.deps).then(
+        () => "",
+        (e: Error) => e.message,
+      );
+      expect(err).toContain("Could not resolve host");
+      expect(err).not.toContain("TOKEN123");
+    }
+    expect(r.calls.implement).toBe(1);
+    expect(r.store.getKv("work:job")).toBeTruthy();
+    expect(r.sent.some((t) => /vướng/i.test(t))).toBe(false);
+    opts.pushError = undefined;
+    await runWorkTick(r.deps);
+    expect(r.calls.implement).toBe(1);
+    const job = JSON.parse(r.store.getKv("work:job") ?? "{}");
+    expect(job.phase).toBe("awaiting-review");
+    if (!opts.items) expect(job.fixRounds).toBe(1);
+  }
+});
+
+test("a push cut off by its timeout, which says nothing, is tried again too", async () => {
+  const r = rig({ items: [item(51)], pushError: " " });
+  await expect(runWorkTick(r.deps)).rejects.toThrow("push failed");
+  expect(r.store.getKv("work:job")).toBeTruthy();
+});

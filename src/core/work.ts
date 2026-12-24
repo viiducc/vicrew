@@ -66,6 +66,8 @@ type Job = {
   evidence?: string;
   prNumber?: number;
   prUrl?: string;
+  /** A finished fix whose push failed for the network: push it again without another worker run. */
+  unpushed?: boolean;
 };
 
 export function guardedRunner(runner: Runner, opts: GuardOpts, store: Store, now: () => number): Runner {
@@ -109,6 +111,10 @@ const whyFailed = (r: RunResult) =>
       .map((l) => l.trim())
       .find((l) => l && !/^(warning:|to )/i.test(l)) ?? `exit ${r.code}`,
   );
+
+/** A push that failed on the way to GitHub, not one GitHub refused. */
+const NETWORK_ERROR =
+  /could not resolve|timed out|connection (refused|reset|closed)|failed to connect|couldn't connect|network is (unreachable|down)|remote end hung up|early eof|returned error: 5\d\d/i;
 
 export async function runWorkTick(d: WorkDeps): Promise<void> {
   const p = d.profile;
@@ -161,13 +167,18 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
     endJob(j.id);
   };
 
-  /** Pushes the job's branch. A refused push hands the ticket over: trying again would only repeat it. */
+  /**
+   * Pushes the job's branch. A refused push hands the ticket over: trying again would only repeat it.
+   * A network error fails the tick and keeps the job, so the next tick pushes again.
+   */
   const push = async (j: Job, flags: string[] = []): Promise<boolean> => {
     const r = await run(["git", "push", ...flags, "--no-recurse-submodules", "origin", j.branch], {
       cwd: j.worktree,
       timeoutMs: 120_000,
     });
     if (r.code === 0) return true;
+    if (NETWORK_ERROR.test(r.stderr) || !r.stderr.trim())
+      throw new Error(`push failed, trying again later: ${whyFailed(r)}`);
     await escalate(
       j,
       "blocked",
@@ -375,14 +386,17 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
             action.reason === "conflicts"
               ? `The MR conflicts with origin/${p.vcs.integrationBranch}. Fetch and merge it (do not rebase: the branch is already pushed), resolve the conflicts and keep the tests green.`
               : `Reviewer verdict: ${headline}\n\n${lastBody.slice(0, 1500)}`;
-          await implement(j, feedback);
+          if (!j.unpushed) await implement(j, feedback);
           if (!j.testsOk)
             return escalate(
               j,
               "blocked",
               lang === "vi" ? "kiểm tra lỗi sau khi sửa theo review" : "checks fail after the review fixes",
             );
+          j.unpushed = true;
+          saveJob(j);
           if (!(await push(j))) return;
+          j.unpushed = false;
           j.fixRounds = action.round;
           saveJob(j);
           await say(
