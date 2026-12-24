@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { checkAccess, resolveAccess } from "../../../src/core/access";
 import { ProfileSchema } from "../../../src/core/config";
-import { runEventsTick } from "../../../src/core/events/tick";
+import { forgetUnwatched, runEventsTick } from "../../../src/core/events/tick";
 import { Store } from "../../../src/core/state";
 import type { Runner } from "../../../src/util/exec";
 
@@ -60,7 +60,7 @@ function rig() {
       log: (m) => logs.push(m),
       ...(settleMs === undefined ? {} : { settleMs }),
     });
-  return { st, cmds, sent, logs, say, tick };
+  return { st, store, cmds, sent, logs, say, tick };
 }
 
 test("a comment on a read-only repo is told in chat, and nothing is written to GitHub", async () => {
@@ -95,4 +95,40 @@ test("when the login cannot be read nothing is lost: the events arrive on a late
   r.st.now += 3600_000;
   await r.tick(0);
   expect(r.sent).toHaveLength(1);
+});
+
+test("a comment with a vicrew marker is not told, and later polls start where the last one ended", async () => {
+  const r = rig();
+  await r.tick(0);
+  r.st.now += 3600_000;
+  r.say("lan", "done <!-- vicrew-reply -->");
+  await r.tick(0);
+  expect(r.sent).toEqual([]);
+  await r.tick(0);
+  const since = r.cmds
+    .map((c) => c[2] ?? "")
+    .filter((p) => p.startsWith("repos/o/api/issues/comments?"))
+    .map((p) => new URL(`https://x/${p}`).searchParams.get("since"));
+  expect(since).toEqual(["2026-12-13T03:00:00Z", "2026-12-13T03:55:00Z"]);
+});
+
+test("a repo that was not watched for a while starts fresh; a daemon that was only stopped catches up", async () => {
+  for (const [watched, told] of [
+    [[], 0],
+    [["o/app"], 0],
+    [["O/API", "o/app", "o/tickets"], 2],
+  ] as [string[], number][]) {
+    const r = rig();
+    await r.tick();
+    r.st.now += 60_000;
+    r.say("lan", "waiting");
+    await r.tick(); // stored, not settled yet
+    forgetUnwatched(r.store, watched);
+    r.st.now += 3600_000;
+    r.say("lan", "while away");
+    r.st.now += 3600_000;
+    await r.tick(0);
+    await r.tick(0);
+    expect(r.sent.join("\n").match(/waiting|while away/g) ?? []).toHaveLength(told);
+  }
 });

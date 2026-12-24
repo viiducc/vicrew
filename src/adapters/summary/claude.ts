@@ -1,5 +1,5 @@
 import { tmpdir } from "node:os";
-import { cleanLine, type Lang } from "../../core/format";
+import { cleanLine, dropHidden, type Lang } from "../../core/format";
 import type { Runner } from "../../util/exec";
 
 export interface Summarizer {
@@ -20,7 +20,7 @@ function buildPrompt(texts: { author: string; body: string }[], lang: Lang): str
   const parts: string[] = [];
   let left = MAX_ALL;
   for (const t of [...texts].reverse()) {
-    const part = `${t.author}:\n${t.body.slice(0, MAX_TEXT)}`.slice(0, left);
+    const part = `${t.author}:\n${dropHidden(t.body).trim().slice(0, MAX_TEXT)}`.slice(0, left);
     if (!part) break;
     parts.unshift(part);
     left -= part.length;

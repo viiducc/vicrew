@@ -1,14 +1,18 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { GuardedNotifier } from "../src/adapters/notify/guarded";
 import type { Notifier } from "../src/adapters/notify/types";
 import { AdapterUnavailable } from "../src/adapters/tracker/github";
 import type { Tracker } from "../src/adapters/tracker/types";
 import type { Vcs } from "../src/adapters/vcs/types";
 import { runDoctor, runReport } from "../src/core/commands";
-import type { Profile } from "../src/core/config";
+import { compose } from "../src/core/compose";
+import { composeEvents } from "../src/core/compose-work";
+import { loadProfile, type Profile } from "../src/core/config";
 import { generateReport } from "../src/core/generate";
+import { localDate } from "../src/core/schedule";
 import { Store } from "../src/core/state";
 
 const profile = {
@@ -252,4 +256,53 @@ test("events: when off, says how to turn them on and exits 0", async () => {
   const r = await runCli(["events", "--profile", "p"], home);
   expect(r.code).toBe(0);
   expect(r.err).toContain('"events": { "enabled": true }');
+});
+
+function eventsHome(): { home: string; dir: string } {
+  const home = mkdtempSync(join(tmpdir(), "vicrew-cli-"));
+  const dir = join(home, "p");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "vicrew.config.json"),
+    JSON.stringify({
+      name: "p",
+      tracker: { type: "github", repo: "o/r" },
+      vcs: { type: "github", repos: ["o/r"], integrationBranch: "develop" },
+      events: { enabled: true },
+    }),
+  );
+  writeFileSync(join(dir, "secrets.env"), "ZALO_BOT_TOKEN=x\nZALO_CHAT_ID=y\n");
+  return { home, dir };
+}
+
+test("run starts the events job, and vicrew events leaves the work to a running daemon", async () => {
+  const { home, dir } = eventsHome();
+  const store = new Store(join(dir, "state.db"));
+  store.setKv("lastReportDate", localDate(Date.now(), "Asia/Ho_Chi_Minh")); // so no report is sent
+  store.close();
+  const bin = mkdtempSync(join(tmpdir(), "vicrew-bin-"));
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "${bin}/calls"\necho crew\n`, { mode: 0o755 });
+  const proc = Bun.spawn([process.execPath, "src/cli.ts", "run", "--profile", "p"], {
+    env: { ...process.env, VICREW_HOME: home, PATH: `${bin}:${process.env.PATH}` },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  try {
+    for (let i = 0; i < 100 && !existsSync(join(bin, "calls")); i++) await Bun.sleep(30);
+    expect(readFileSync(join(bin, "calls"), "utf8")).toContain("api user");
+    const r = await runCli(["events", "--profile", "p"], home);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("already running");
+  } finally {
+    proc.kill();
+    await proc.exited;
+  }
+});
+
+test("events go to the chat itself, not through the shared daily cap", () => {
+  const { dir } = eventsHome();
+  const p = loadProfile(join(dir, "vicrew.config.json"));
+  const c = compose(p, {}, dir);
+  expect(composeEvents(p, c, () => {}).channel).toBe(c.channel);
+  expect(c.channel).not.toBeInstanceOf(GuardedNotifier);
 });

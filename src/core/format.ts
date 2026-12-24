@@ -25,26 +25,30 @@ export function groupBy<T>(xs: T[], key: (x: T) => string): [string, T[]][] {
   return [...m.entries()];
 }
 
-// chat apps turn these into links even without a scheme
-const BARE_LINK =
-  /\b(?:www\.\S+|(?:[a-z0-9-]+\.)+(?:com|net|org|io|vn|dev|app|xyz|me|co|info|link|site|online|top|ly)\b(?:[/:?#]\S*)?)/g;
+// What chat apps turn into a link: any scheme, known endings even without a path, and any host or IP with a path.
+const LINKS = [
+  /(?<![\p{L}\p{N}])[a-z][a-z0-9+.-]*:\/\/\S*/giu,
+  /(?<![\p{L}\p{N}])(?:www[.。．｡]\S+|(?:[\p{L}\p{N}-]+[.。．｡])+(?:com|net|org|io|vn|dev|app|xyz|me|co|info|link|site|online|top|ly|ai|ru|cn|uk|us|eu|gg|tv|cc|to|biz|shop|store|club|page|cloud|tech|pro|vip|click)(?![\p{L}\p{N}])(?:(?::\d+)?[/?#]\S*)?)/giu,
+  /(?<![\p{L}\p{N}/._-])(?:[\p{L}\p{N}-]+[.。．｡])+\p{L}{2,}(?::\d+)?(?:\/|[?#]\S)\S*/gu,
+  /(?<![\p{L}\p{N}.])\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\/\S*/gu,
+];
+
+/** Drops the parts of a Markdown text that GitHub does not show. */
+export const dropHidden = (s: string): string =>
+  s.replace(/[^\P{C}\n\t]/gu, "").replace(/<!--[\s\S]*?(-->|$)/g, " ");
 
 /** Untrusted Markdown as one plain line: words only, no links, no hidden characters, cut at a word. */
 export function cleanLine(s: string, max: number): string {
-  const line = s
-    .replace(/<!--[\s\S]*?(-->|$)/g, " ")
+  let line = dropHidden(s)
     .replace(/```[\s\S]*?(```|$)/g, " ")
     .replace(/^\s*>.*$/gm, " ")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, " ")
-    .replace(BARE_LINK, " ")
     .replace(/^\s*(#{1,6}|[-*+])\s+/gm, "")
-    .replace(/\*\*|__|`/g, "")
-    .replace(/\s+/g, " ")
-    .replace(/[\p{Cc}\p{Cf}]/gu, "")
-    .replace(/ {2,}/g, " ")
-    .trim();
+    .replace(/\*\*|__|`/g, "");
+  // links go last: taking out anything else afterwards could put one back together
+  for (const re of LINKS) line = line.replace(re, " ");
+  line = line.replace(/\s+/g, " ").trim();
   const chars = [...line];
   if (chars.length <= max) return line;
   const cut = chars.slice(0, max - 1).join("");

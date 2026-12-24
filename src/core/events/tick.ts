@@ -3,9 +3,10 @@ import type { Notifier } from "../../adapters/notify/types";
 import type { Summarizer } from "../../adapters/summary/claude";
 import { GithubPrSource } from "../../adapters/vcs/prs";
 import type { Runner } from "../../util/exec";
+import { repoKey } from "../access";
 import { eventRepos, type Profile } from "../config";
 import type { Store } from "../state";
-import { deliverEvents } from "./deliver";
+import { cardKey, deliverEvents } from "./deliver";
 import { keepEvent } from "./filter";
 import { Inbox } from "./inbox";
 
@@ -20,6 +21,29 @@ export type EventsDeps = {
   log: (m: string) => void;
   settleMs?: number;
 };
+
+/**
+ * Forgets how far unwatched repos were read, and their unsent events, so that watching them again starts
+ * from "now". Run when the daemon starts; a watched repo keeps its place and catches up.
+ */
+export function forgetUnwatched(store: Store, watched: string[]): void {
+  const keep = new Set(watched.map(repoKey));
+  const inbox = new Inbox(store);
+  const old = inbox.pending().filter((e) => !keep.has(repoKey(e.repo)));
+  inbox.markSent(
+    old.map((e) => e.key),
+    Date.now(),
+  );
+  const starts = store.db.query("SELECT k FROM kv WHERE k LIKE 'events:start:%'").all() as { k: string }[];
+  const drop = store.db.query("DELETE FROM kv WHERE substr(k, 1, length(?1)) = ?1");
+  for (const { k } of starts) {
+    const repo = k.slice("events:start:".length);
+    if (keep.has(repo)) continue;
+    store.db.query("DELETE FROM kv WHERE k = ?").run(k);
+    drop.run(`events:since:${repo}:`);
+    drop.run(cardKey(repo, ""));
+  }
+}
 
 /** One pass: read what is new on GitHub, store what the owner cares about, tell them. Never writes to GitHub. */
 export async function runEventsTick(d: EventsDeps): Promise<void> {

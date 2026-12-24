@@ -17,7 +17,7 @@ function rig(o: { dailyCap?: number; path?: string } = {}) {
   const sent: string[] = [];
   const logs: string[] = [];
   const summarized: string[][] = [];
-  const st = { now: T0, down: false };
+  const st = { now: T0, down: false, refuse: "" };
   let id = 0;
   return {
     sent,
@@ -52,7 +52,7 @@ function rig(o: { dailyCap?: number; path?: string } = {}) {
         store,
         channel: {
           send: async (t) => {
-            if (st.down) return { ok: false, error: "down" };
+            if (st.down || (st.refuse && t.includes(st.refuse))) return { ok: false, error: "down" };
             sent.push(t);
             return { ok: true };
           },
@@ -136,6 +136,7 @@ test("a failed send stops the round and is tried again; the log has no comment t
   expect(r.logs.join("\n")).toContain("down");
   expect(r.logs.join("\n")).not.toContain("private words");
   r.st.down = false;
+  r.st.now += 120 * SEC;
   await r.run();
   expect(r.sent).toHaveLength(2);
 });
@@ -185,4 +186,52 @@ test("a digest that cannot be sent is tried again on the next round", async () =
   r.st.now += 120 * SEC;
   await r.run();
   expect(r.sent).toHaveLength(1);
+});
+
+test("while the chat is down each summary is asked for once, not on every poll", async () => {
+  const r = rig();
+  r.add(1);
+  r.add(2);
+  r.st.down = true;
+  for (let i = 0; i < 720; i++) {
+    r.st.now += 120 * SEC;
+    await r.run();
+  }
+  expect(r.summarized.length).toBeLessThanOrEqual(2);
+  r.st.down = false;
+  r.st.now += HOUR;
+  await r.run();
+  expect(r.sent).toHaveLength(1); // a day late: one digest, not two old cards
+  expect(r.sent[0]).toStartWith("🗂️ 2 updates");
+});
+
+test("a card the chat always refuses does not hold back the others, and ends in a digest", async () => {
+  const r = rig();
+  for (const n of [1, 2, 3]) r.add(n);
+  r.st.refuse = "https://x/1";
+  for (let i = 0; i < 60; i++) {
+    r.st.now += 120 * SEC;
+    await r.run();
+    if (i === 1)
+      expect(r.sent.map((s) => s.split("\n")[0])).toEqual([
+        "💬 web#2 · lan commented",
+        "💬 web#3 · lan commented",
+      ]);
+  }
+  expect(r.sent).toHaveLength(3);
+  expect(r.sent[2]).toStartWith("🗂️ 1 update");
+});
+
+test("a new comment on a card that failed is summarized with the rest", async () => {
+  const r = rig();
+  r.add(1);
+  r.st.now += 60 * SEC;
+  r.st.down = true;
+  await r.run();
+  r.st.down = false;
+  r.add(1);
+  r.st.now += 120 * SEC;
+  await r.run();
+  expect(r.summarized.at(-1)).toHaveLength(2);
+  expect(r.sent[0]).toStartWith("💬 web#1 · lan: 2 updates");
 });

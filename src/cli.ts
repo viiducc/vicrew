@@ -16,7 +16,7 @@ import { compose } from "./core/compose";
 import { composeEvents, composeReview, composeWork } from "./core/compose-work";
 import { eventRepos, loadProfile, loadSecrets } from "./core/config";
 import { acquireLock, releaseLock, runDaemon } from "./core/daemon";
-import { runEventsTick } from "./core/events/tick";
+import { forgetUnwatched, runEventsTick } from "./core/events/tick";
 import { generateReport } from "./core/generate";
 import { isValidProfileName, profileDir } from "./core/paths";
 import { SAMPLES, TEMPLATE_NAMES } from "./core/templates";
@@ -243,9 +243,17 @@ export async function main(argv: string[]): Promise<number> {
       );
       return 0;
     }
+    if (cmd === "events" && !acquireLock(dir)) {
+      console.error("the vicrew daemon is already running for this profile and checks by itself");
+      return 1; // two at once could send a message twice
+    }
     const c = compose(profile, secrets, dir);
     if (cmd === "events") {
-      await runEventsTick({ ...composeEvents(profile, c, console.log), settleMs: 0 });
+      try {
+        await runEventsTick({ ...composeEvents(profile, c, console.log), settleMs: 0 });
+      } finally {
+        releaseLock(dir);
+      }
       console.log(
         `Checked ${eventRepos(profile).join(", ")}. The first check of a repo only marks the start.`,
       );
@@ -290,6 +298,7 @@ export async function main(argv: string[]): Promise<number> {
     const release = () => releaseLock(dir);
     process.once("exit", release);
     for (const sig of ["SIGINT", "SIGTERM"] as const) process.once(sig, () => process.exit(0));
+    forgetUnwatched(c.store, profile.events.enabled ? eventRepos(profile) : []);
     await runDaemon({
       profile,
       store: c.store,

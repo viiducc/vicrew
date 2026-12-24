@@ -7,6 +7,7 @@ export class Store {
 
   constructor(path: string | ":memory:") {
     this.db = new Database(path);
+    this.db.run("PRAGMA busy_timeout = 5000"); // a command may run beside the daemon
     this.db.run("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
     this.db.run(
       "CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL, ref TEXT, detail TEXT)",
