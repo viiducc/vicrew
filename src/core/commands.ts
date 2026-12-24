@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { DiscordRest } from "../adapters/notify/discord/rest";
 import type { Notifier } from "../adapters/notify/types";
 import type { Runner } from "../util/exec";
 import { checkAccess, renderAccess, resolveAccess } from "./access";
@@ -103,6 +104,29 @@ export async function runDoctor(d: DoctorDeps): Promise<{ ok: boolean; lines: st
         if (r.code === 0) pass(`repo ${repo} reachable`);
         else fail(`repo ${repo} not reachable with gh — check the name and your access`);
       }
+  }
+
+  if (channels.includes("discord") && existsSync(d.secretsPath)) {
+    const s = loadSecrets(d.secretsPath);
+    if (s.DISCORD_BOT_TOKEN && s.DISCORD_CHANNEL_ID) {
+      const rest = new DiscordRest({ token: s.DISCORD_BOT_TOKEN, fetch: d.fetch });
+      const me = await rest.call("GET", "/users/@me");
+      if (!me.ok) fail(`Discord bot token not accepted: ${me.error}`);
+      else {
+        pass("Discord bot token works");
+        const chat = await rest.call("GET", `/channels/${s.DISCORD_CHANNEL_ID}`);
+        if (chat.ok) pass("Discord chat reachable");
+        else
+          fail(`Discord chat not reachable: ${chat.error} — pair again with \`vicrew channel add discord\``);
+        const app = await rest.call("GET", "/applications/@me");
+        if (
+          (app.data as { interactions_endpoint_url?: string | null } | undefined)?.interactions_endpoint_url
+        )
+          fail(
+            "Discord buttons will not reach vicrew: clear the Interactions Endpoint URL in the Discord Developer Portal",
+          );
+      }
+    }
   }
 
   if (channels.includes("zalo")) {

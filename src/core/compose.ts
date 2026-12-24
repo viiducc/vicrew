@@ -1,4 +1,6 @@
 import { join } from "node:path";
+import { DiscordChannel } from "../adapters/notify/discord/channel";
+import { DiscordRest } from "../adapters/notify/discord/rest";
 import { FanOut } from "../adapters/notify/fanout";
 import { GuardedNotifier } from "../adapters/notify/guarded";
 import type { Channel, ChannelName, Notifier } from "../adapters/notify/types";
@@ -21,7 +23,13 @@ export type Composed = {
 };
 
 function makeChannel(name: ChannelName, secrets: Record<string, string>): Channel {
-  if (name === "discord") throw new Error("discord is not available yet");
+  if (name === "discord")
+    return new DiscordChannel({
+      rest: new DiscordRest({ token: secrets.DISCORD_BOT_TOKEN ?? "" }),
+      channelId: secrets.DISCORD_CHANNEL_ID ?? "",
+      ownerId: secrets.DISCORD_OWNER_ID ?? "",
+      log: (m) => console.log(m),
+    });
   return new ZaloNotifier({ token: secrets.ZALO_BOT_TOKEN ?? "", chatId: secrets.ZALO_CHAT_ID ?? "" });
 }
 

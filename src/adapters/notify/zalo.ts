@@ -9,9 +9,15 @@ const STYLES: Record<Style, string[]> = {
   warn: ["b", "c_f27806"],
 };
 
-export function splitMessage(text: string, max = MAX): string[] {
+/** Cuts on line ends where it can. `measure` is the length of a piece as the chat counts it. */
+export function splitMessage(
+  text: string,
+  max = MAX,
+  measure: (s: string) => number = (s) => s.length,
+): string[] {
   const parts: string[] = [];
   let cur = "";
+  let curSize = 0;
   let open = false; // a part is being built (cur may legitimately be "" for a blank line)
   const flush = () => {
     if (open) parts.push(cur);
@@ -19,20 +25,26 @@ export function splitMessage(text: string, max = MAX): string[] {
     open = false;
   };
   for (const line of text.split("\n")) {
-    if (line.length > max) {
+    const size = measure(line);
+    if (size > max) {
       flush();
       let piece = "";
+      let used = 0;
       for (const ch of line) {
-        if (piece.length + ch.length > max) {
+        const n = measure(ch);
+        if (used + n > max) {
           parts.push(piece);
           piece = "";
+          used = 0;
         }
         piece += ch;
+        used += n;
       }
       if (piece) parts.push(piece);
       continue;
     }
-    if (open && cur.length + 1 + line.length > max) flush();
+    if (open && curSize + 1 + size > max) flush();
+    curSize = open ? curSize + 1 + size : size;
     cur = open ? `${cur}\n${line}` : line;
     open = true;
   }

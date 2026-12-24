@@ -336,3 +336,41 @@ test("run and doctor ask only for the secrets of the channels in use", async () 
   expect(out).not.toContain("ZALO");
   expect(asked.filter((u) => u.includes("zalo"))).toEqual([]);
 });
+
+test("doctor checks the Discord token, the chat and that buttons can arrive", async () => {
+  const { dir } = eventsHome();
+  const file = join(dir, "vicrew.config.json");
+  writeFileSync(
+    file,
+    JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), notify: { channels: ["discord"] } }),
+  );
+  writeFileSync(
+    join(dir, "secrets.env"),
+    "DISCORD_BOT_TOKEN=T0KEN\nDISCORD_OWNER_ID=9\nDISCORD_CHANNEL_ID=77\n",
+  );
+  const doctor = async (answers: Record<string, Response>) => {
+    const r = await runDoctor({
+      configPath: file,
+      secretsPath: join(dir, "secrets.env"),
+      dir,
+      runner: async () => ({ code: 0, stdout: "ok", stderr: "" }),
+      fetch: (async (u: string) =>
+        Object.entries(answers).find(([k]) => u.endsWith(k))?.[1] ??
+        new Response("{}")) as unknown as typeof fetch,
+    });
+    return { ok: r.ok, out: r.lines.join("\n") };
+  };
+  const good = await doctor({});
+  expect(good.ok).toBe(true);
+  expect(good.out).toContain("Discord chat reachable");
+  const refused = await doctor({ "/users/@me": new Response("{}", { status: 401 }) });
+  expect(refused.ok).toBe(false);
+  expect(refused.out).not.toContain("T0KEN");
+  expect((await doctor({ "/channels/77": new Response("{}", { status: 404 }) })).out).toContain(
+    "not reachable",
+  );
+  const elsewhere = await doctor({
+    "/applications/@me": new Response('{"interactions_endpoint_url":"https://x"}'),
+  });
+  expect(elsewhere.out).toContain("clear the Interactions Endpoint URL");
+});
