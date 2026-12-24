@@ -44,6 +44,7 @@ function rig(
     pushUrl?: string;
     failPush?: boolean;
     prCreateError?: string;
+    pushError?: string;
   } = {},
 ) {
   const store = new Store(":memory:");
@@ -59,6 +60,8 @@ function rig(
     if (cmd.includes("get-url"))
       return { code: 0, stdout: `${o.pushUrl ?? "git@github.com:o/web.git"}\n`, stderr: "" };
     if (o.failPush && cmd[0] === "git" && cmd[1] === "push") throw new Error("network down");
+    if (o.pushError && cmd[0] === "git" && cmd[1] === "push")
+      return { code: 1, stdout: "", stderr: o.pushError };
     if (o.prCreateError && cmd[0] === "gh" && cmd[2] === "create")
       return { code: 1, stdout: "", stderr: o.prCreateError };
     const isCheck = cmd[0] === "bun" && cmd[1] === "test";
@@ -562,4 +565,43 @@ test("F8: a failed gh pr create announces no MR and hands the ticket over", asyn
   expect(r.sent.some((t) => t.includes("MR #0"))).toBe(false);
   expect(r.sent).toHaveLength(2); // started, then handed over
   expect(r.store.getKv("work:job")).toBe("");
+});
+
+const REJECTED =
+  "To https://user:TOKEN123@github.com/o/web.git\n ! [rejected]        bot/51-x -> bot/51-x (non-fast-forward)\nerror: failed to push some refs";
+test("a rejected first push opens no MR and hands the ticket over with the reason", async () => {
+  const r = rig({ items: [item(51)], pushError: REJECTED });
+  await runWorkTick(r.deps);
+  expect(r.cmds.some((c) => c.startsWith("gh pr create"))).toBe(false);
+  expect(r.sent.at(-1)).toContain("[rejected]");
+  expect(r.sent.join("\n")).not.toContain("TOKEN123");
+  expect(r.store.getKv("work:job")).toBe("");
+});
+
+test("a rejected push in a fix round is handed over after one worker run, not reported as fixing", async () => {
+  for (const o of [
+    { pr: open(), comments: [verdict("BLOCK: x")] },
+    { pr: open({ mergeable: "CONFLICTING" }) },
+  ]) {
+    const r = rig({ ...o, pushError: REJECTED });
+    seedJob(r.store);
+    for (let i = 0; i < 3; i++) await runWorkTick(r.deps);
+    expect(r.calls.implement).toBe(1);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]).toContain("[rejected]");
+    expect(r.store.getKv("work:job")).toBe("");
+  }
+});
+
+test("the conflict round tells the worker to merge, because a rebased branch cannot be pushed", async () => {
+  const r = rig({ pr: open({ mergeable: "CONFLICTING" }) });
+  seedJob(r.store);
+  await runWorkTick(r.deps);
+  expect(r.calls.feedback[0]).toContain("do not rebase");
+});
+
+test("a gh warning line is not shown as the reason a PR could not be opened", async () => {
+  const r = rig({ items: [item(51)], prCreateError: "Warning: 1 uncommitted change\nreal reason" });
+  await runWorkTick(r.deps);
+  expect(r.sent.at(-1)).toContain("real reason");
 });

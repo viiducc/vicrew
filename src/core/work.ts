@@ -5,7 +5,7 @@ import type { Item, Tracker } from "../adapters/tracker/types";
 import type { PrInfo, PrSource } from "../adapters/vcs/prs";
 import type { Visual } from "../adapters/visual/types";
 import type { Worker } from "../adapters/worker/types";
-import type { Runner } from "../util/exec";
+import type { Runner, RunResult } from "../util/exec";
 import { resolveAccess, withAccess } from "./access";
 import type { Profile } from "./config";
 import { checkCommand, GuardDenied, type GuardOpts, recordDenied, redactUrls, tokenize } from "./guard";
@@ -101,6 +101,14 @@ const slug = (s: string) =>
     .slice(0, 30) || "work";
 const ticketNumber = (id: string) => /(\d+)$/.exec(id)?.[1] ?? id;
 const MAX_STEPS = 8;
+/** The first line of a failed git or gh command that says why, without URL credentials. */
+const whyFailed = (r: RunResult) =>
+  redactUrls(
+    r.stderr
+      .split("\n")
+      .map((l) => l.trim())
+      .find((l) => l && !/^(warning:|to )/i.test(l)) ?? `exit ${r.code}`,
+  );
 
 export async function runWorkTick(d: WorkDeps): Promise<void> {
   const p = d.profile;
@@ -151,6 +159,21 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
     );
     state("coder", "blocked", `#${j.id}`);
     endJob(j.id);
+  };
+
+  /** Pushes the job's branch. A refused push hands the ticket over: trying again would only repeat it. */
+  const push = async (j: Job, flags: string[] = []): Promise<boolean> => {
+    const r = await run(["git", "push", ...flags, "--no-recurse-submodules", "origin", j.branch], {
+      cwd: j.worktree,
+      timeoutMs: 120_000,
+    });
+    if (r.code === 0) return true;
+    await escalate(
+      j,
+      "blocked",
+      `${lang === "vi" ? "không push được nhánh" : "could not push the branch"}: ${whyFailed(r)}`,
+    );
+    return false;
   };
 
   const implement = async (j: Job, feedback?: string): Promise<void> => {
@@ -294,10 +317,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
           break;
         case "open-mr": {
           state("coder", "working", `MR #${j.id}`);
-          await run(["git", "push", "-u", "--no-recurse-submodules", "origin", j.branch], {
-            cwd: j.worktree,
-            timeoutMs: 120_000,
-          });
+          if (!(await push(j, ["-u"]))) return;
           const body = `Ticket: ${j.url}\n\n${j.summary ?? ""}\n\nChecks: ${w.checks.length ? "passed" : "none configured"} · Security scan: ${j.scan}${j.verify && j.verify !== "off" ? `\n\n${j.verifyText ?? ""}` : ""}`;
           const r = await run(
             [
@@ -317,14 +337,12 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
             ],
             { timeoutMs: 60_000 },
           );
-          if (r.code !== 0) {
-            const why = redactUrls(r.stderr.trim().split("\n")[0] || `exit ${r.code}`);
+          if (r.code !== 0)
             return escalate(
               j,
               "blocked",
-              `${lang === "vi" ? "không mở được MR" : "could not open the MR"}: ${why}`,
+              `${lang === "vi" ? "không mở được MR" : "could not open the MR"}: ${whyFailed(r)}`,
             );
-          }
           const url = r.stdout.trim().split("\n").pop() ?? "";
           const number = Number(/\/pull\/(\d+)/.exec(url)?.[1] ?? 0);
           j.phase = "awaiting-review";
@@ -355,7 +373,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
         case "fix": {
           const feedback =
             action.reason === "conflicts"
-              ? `The MR conflicts with origin/${p.vcs.integrationBranch}. Fetch, merge or rebase it, resolve the conflicts and keep the tests green.`
+              ? `The MR conflicts with origin/${p.vcs.integrationBranch}. Fetch and merge it (do not rebase: the branch is already pushed), resolve the conflicts and keep the tests green.`
               : `Reviewer verdict: ${headline}\n\n${lastBody.slice(0, 1500)}`;
           await implement(j, feedback);
           if (!j.testsOk)
@@ -364,10 +382,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
               "blocked",
               lang === "vi" ? "kiểm tra lỗi sau khi sửa theo review" : "checks fail after the review fixes",
             );
-          await run(["git", "push", "--no-recurse-submodules", "origin", j.branch], {
-            cwd: j.worktree,
-            timeoutMs: 120_000,
-          });
+          if (!(await push(j))) return;
           j.fixRounds = action.round;
           saveJob(j);
           await say(
