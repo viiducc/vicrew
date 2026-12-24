@@ -14,6 +14,10 @@ export class DiscordRest {
     this.sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   }
 
+  get token(): string {
+    return this.o.token;
+  }
+
   private redact(s: string): string {
     return this.o.token ? s.split(this.o.token).join("<token>") : s;
   }

@@ -16,7 +16,7 @@ export type ChatInput =
 
 export type ChatHandlers = {
   /** The text box to open for this button, or undefined when it needs none. Must not wait for anything. */
-  form(actionId: string): { title: string; value?: string } | undefined;
+  form(actionId: string): { title: string; label: string; value?: string } | undefined;
   onInput(i: ChatInput): Promise<void>;
 };
 
