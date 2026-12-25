@@ -75,7 +75,7 @@ function rig() {
       now: () => st.now,
       log: (m) => void logs.push(m),
     });
-  return { st, sent, logs, cmds, run };
+  return { st, store, sent, logs, cmds, run };
 }
 
 test("a quiet day sends nothing, only reads, and asks no model", async () => {
@@ -245,4 +245,20 @@ test("what did not fit in the day's message is named the next day", async () => 
   expect(r.sent).toHaveLength(2);
   for (const n of [9, 10, 11]) expect(r.sent[1]).toContain(`#${n} `);
   expect(r.sent[1]).not.toContain("#8 ");
+});
+
+test("an urgent ticket the crew gave up on is named although it keeps the claim label", async () => {
+  const r = rig();
+  const doing = { labels: [{ name: "P1" }, { name: "doing" }] };
+  r.st.tickets = [
+    ticket(5, 2 * DAY, doing),
+    ticket(6, 2 * DAY, doing),
+    ticket(7, 2 * DAY, { ...doing, assignees: [{ login: "ann" }] }),
+  ];
+  r.store.setKv("work:skip", JSON.stringify(["5", "7"]));
+  await r.run();
+  expect(r.sent).toHaveLength(1);
+  expect(r.sent[0]).toContain("#5 ");
+  expect(r.sent[0]).not.toContain("#6 ");
+  expect(r.sent[0]).not.toContain("#7 ");
 });

@@ -55,14 +55,17 @@ test("urgent tickets are the ones nobody has", async () => {
     { ...t, number: 3, labels: [{ name: "P1" }, { name: "Doing" }] },
     { ...t, number: 4, labels: [{ name: "done" }] },
   ];
-  const got = await readUrgent(answer(rows, seen), "o/tickets", "P1", ["doing", "done"]);
+  const got = await readUrgent(answer(rows, seen), "o/tickets", "P1", {
+    claimLabel: "doing",
+    doneLabel: "done",
+  });
   expect(got).toEqual([{ number: 1, title: "T", url: "u", createdAt: "2026-12-20T00:00:00Z" }]);
   expect(seen[0]?.join(" ")).toContain("--label P1");
 });
 
 test("a failed command throws, without credentials", async () => {
   const run: Runner = async () => ({ code: 1, stdout: "", stderr: "https://me:secret@github.com down" });
-  for (const p of [readOpenPrs(run, "o/app"), readUrgent(run, "o/t", "P1", [])]) {
+  for (const p of [readOpenPrs(run, "o/app"), readUrgent(run, "o/t", "P1", {})]) {
     const e = (await p.catch((x) => x)) as Error;
     expect(e.message).toContain("down");
     expect(e.message).not.toContain("secret");

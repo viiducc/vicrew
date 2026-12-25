@@ -74,7 +74,7 @@ It is used in every answer and every ticket, so it is short: 2,200 characters in
 "reminders": { "enabled": true, "time": "09:00", "repos": ["acme/shop-web"] }
 ```
 
-- **Once a day**, after `time`: open PRs without any activity for `prIdleHours` (48), and tickets labelled `urgentLabel` (`P1`) that nobody has after `urgentHours` (24). Drafts, assigned tickets and claimed tickets are left out. The same item comes again after `againDays` (3) if nothing changed.
+- **Once a day**, after `time`: open PRs without any activity for `prIdleHours` (48), and tickets labelled `urgentLabel` (`P1`) that nobody has after `urgentHours` (24). Drafts, assigned tickets and claimed tickets are left out; a ticket the crew gave up on is named although it keeps the claim label. The same item comes again after `againDays` (3) if nothing changed.
 - **Within `pollSeconds`** (600): an open PR whose checks failed, once per commit.
 - Nothing new means no message. No model is used and nothing is written to GitHub. `repos` picks the code repos (default: all of `vcs.repos`); tickets come from the tracker. Messages count for `notify.dailyCap`.
 - `vicrew reminders` prints what a first look would tell now, and sends nothing. Restart the background service after changing the settings.
