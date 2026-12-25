@@ -55,7 +55,8 @@ export class Knowledge {
     return path;
   }
 
-  private index(path: string, md: string): void {
+  private index(path: string, raw: string): void {
+    const md = raw.replace(/\r\n/g, "\n");
     const title = /^title: (.*)$/m.exec(md)?.[1] ?? path;
     const tags = /^tags: \[(.*)\]$/m.exec(md)?.[1] ?? "";
     this.db
@@ -67,8 +68,9 @@ export class Knowledge {
   reindex(): void {
     this.db.transaction(() => {
       this.db.run("DELETE FROM notes");
-      for (const f of readdirSync(this.dir).filter((f) => f.endsWith(".md"))) {
-        const p = join(this.dir, f);
+      for (const f of readdirSync(this.dir, { withFileTypes: true })) {
+        if (!f.isFile() || !f.name.endsWith(".md")) continue;
+        const p = join(this.dir, f.name);
         this.index(p, readFileSync(p, "utf8"));
       }
     })();

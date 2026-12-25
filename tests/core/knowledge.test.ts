@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Knowledge } from "../../src/core/knowledge";
@@ -94,4 +94,16 @@ test("reindex forgets deleted files, for every open knowledge base", () => {
   k.reindex();
   expect(other.search("gone")).toEqual([]);
   expect(other.search("stays")).toHaveLength(1);
+});
+
+test("reindex reads files with Windows line ends and passes over what is no file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vicrew-k-"));
+  mkdirSync(join(dir, "folder.md"));
+  writeFileSync(
+    join(dir, "a.md"),
+    "---\r\ntitle: Totals\r\ntags: [x]\r\n---\r\n\r\n## Situation\r\ns\r\n\r\n## Lesson\r\nsum on the server\r\n\r\n## Evidence\r\ne\r\n",
+  );
+  const k = new Knowledge(dir);
+  k.reindex();
+  expect(k.search("totals")).toMatchObject([{ title: "Totals", lesson: "sum on the server" }]);
 });

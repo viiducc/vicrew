@@ -17,6 +17,7 @@ export type RemindersDeps = {
 };
 
 const HOUR = 3600_000;
+const MAX_FAILING = 8;
 const TOLD = "remind:told";
 const DAY_DONE = "remind:day";
 /** Checks do not fall on the same minute each day, so "three days ago" may be a little less. */
@@ -77,7 +78,8 @@ export async function runReminders(d: RemindersDeps): Promise<void> {
   };
   save();
 
-  const broken = failing.filter((i) => told[i.key] === undefined);
+  // the ones that do not fit are told at the next check
+  const broken = failing.filter((i) => told[i.key] === undefined).slice(0, MAX_FAILING);
   if (broken.length)
     await send(
       renderFailingChecks(
@@ -87,9 +89,13 @@ export async function runReminders(d: RemindersDeps): Promise<void> {
       broken.map((i) => i.key),
     );
 
-  const today = localDate(t, p.timezone);
+  // the day whose set time came last: a time missed at night or during sleep is made up for
   const [h = 0, m = 0] = o.time.split(":").map(Number);
-  if (localMinutes(t, p.timezone) < h * 60 + m || d.store.getKv(DAY_DONE) === today) return;
+  const passed = localMinutes(t, p.timezone) >= h * 60 + m;
+  const day = localDate(passed ? t : t - 24 * HOUR, p.timezone);
+  const done = d.store.getKv(DAY_DONE);
+  if (done === undefined && !passed) d.store.setKv(DAY_DONE, day); // just turned on: wait for the set time
+  if (done === undefined ? !passed : done >= day) return;
   const due = (i: { key: string }) => t - (told[i.key] ?? 0) >= o.againDays * 24 * HOUR - SLACK;
   const prsDue = idle.filter(due);
   const ticketsDue = urgent.filter(due);
@@ -108,5 +114,5 @@ export async function runReminders(d: RemindersDeps): Promise<void> {
     )
       return;
   }
-  d.store.setKv(DAY_DONE, today);
+  d.store.setKv(DAY_DONE, day);
 }

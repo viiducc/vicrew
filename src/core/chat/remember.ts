@@ -1,6 +1,7 @@
-import type { Lang } from "../format";
+import { type Lang, shortRepo } from "../format";
 import { MAX_ENTRY, MAX_MEMORY, type Memory, type Refusal } from "../memory";
 import type { ChatDeps } from "./actions";
+import { awaitedAt } from "./awaiting";
 
 type Command = { do: "add"; text: string } | { do: "remove"; id: string } | { do: "list" };
 
@@ -12,6 +13,19 @@ export function parseMemory(raw: string): Command | undefined {
   const id = /^(?:quên|quen|forget)\s+(M\d+)$/iu.exec(text)?.[1];
   if (id) return { do: "remove", id: id.toUpperCase() };
   return /^(?:bộ nhớ|bo nho|memory)$/iu.test(text) ? { do: "list" } : undefined;
+}
+
+/**
+ * A mistyped command, such as `quên M1 đi`, `ghi nhớ: x` or `bộ nhớ?`. What it says may be private, so it is
+ * never posted unasked. `nhớ gọi khách nhé` is an ordinary sentence.
+ */
+export function isMemoryLike(raw: string): boolean {
+  const text = raw.normalize("NFC").trim();
+  return (
+    /^(?:quên|quen|forget)\s.*(?<![\p{L}\p{N}])m\s*\d/isu.test(text) ||
+    /^(?:[\p{L}]+\s+){0,2}(?:nhớ|nho|remember|memory)\s*[:：=–-]/iu.test(text) ||
+    parseMemory(text.replace(/[^\p{L}\p{N}\s]+$/u, "")) !== undefined
+  );
 }
 
 /** Why a text cannot be kept, for the owner. */
@@ -73,7 +87,15 @@ export function withMemory(d: ChatDeps, memory: Memory): ChatDeps {
       const c = parseMemory(i.text);
       if (!c) return d.text?.(i);
       const channel = d.channels.find((x) => x.name === i.channel);
-      const r = await channel?.send(run(c));
+      const waiting = awaitedAt(d.store, i.channel, i.at ?? d.now());
+      const card = waiting?.inTime ? d.cards.get(waiting.cardId) : undefined;
+      const where = card && `${shortRepo(card.repo)} #${card.number}`;
+      const still = where
+        ? vi
+          ? `\n\n⏳ Vẫn đang chờ nội dung trả lời cho ${where}: tin tiếp theo sẽ được đăng lên GitHub. Gửi 0 để hủy.`
+          : `\n\n⏳ Your reply to ${where} is still awaited: the next message is posted on GitHub. Send 0 to cancel.`
+        : "";
+      const r = await channel?.send(run(c) + still);
       if (r && !r.ok) d.log(`chat: message not sent to ${i.channel}: ${r.error ?? "unknown error"}`);
     },
   };

@@ -133,3 +133,48 @@ test("anything else is passed on", async () => {
   await r.say("remember to call");
   expect(r.asked).toEqual(["remember to call"]);
 });
+
+test.each([
+  "forget M1.",
+  "quên M1 đi",
+  "quên M1, M2",
+  "quen m 1",
+  "nhớ:",
+  "ghi nhớ: khách A nợ 5 triệu",
+  "nhớ - khách A",
+  "bộ nhớ?",
+  "please remember: x",
+])("%s is not posted while a reply is awaited", async (near) => {
+  const r = rig();
+  await r.say(`1 ${r.card()}`);
+  await r.say(near);
+  expect(r.cmds).toEqual([]);
+  expect(r.asked).toEqual([]);
+  expect(r.sent.at(-1)).toContain("Nothing was posted");
+  await r.say("the reply");
+  expect(r.cmds).toHaveLength(1);
+});
+
+test.each([
+  "nhớ gọi khách nhé",
+  "remember to call them",
+  "quên mất, để mai",
+  "Fixed. Note: memory use is lower",
+])("%s is an ordinary reply", async (reply) => {
+  const r = rig();
+  await r.say(`1 ${r.card()}`);
+  await r.say(reply);
+  expect(r.cmds).toHaveLength(1);
+});
+
+test("an answer about the memory says when a reply is still awaited", async () => {
+  const r = rig();
+  await r.say("remember: one");
+  expect(r.sent.at(-1)).not.toContain("awaited");
+  await r.say(`1 ${r.card()}`);
+  await r.say("remember: two");
+  expect(r.sent.at(-1)).toContain("tickets #5 is still awaited");
+  await r.say("0");
+  await r.say("memory");
+  expect(r.sent.at(-1)).not.toContain("awaited");
+});

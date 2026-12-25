@@ -68,3 +68,21 @@ test("a failed command throws, without credentials", async () => {
     expect(e.message).not.toContain("secret");
   }
 });
+
+test("only the newest run of a check counts", async () => {
+  const c = (conclusion: string, at: string, workflowName = "ci") => ({
+    __typename: "CheckRun",
+    name: "title",
+    workflowName,
+    conclusion,
+    startedAt: `2026-12-25T0${at}:00:00Z`,
+  });
+  const rows = [
+    { ...pr, statusCheckRollup: [c("SUCCESS", "2"), c("FAILURE", "1")] },
+    { ...pr, statusCheckRollup: [c("FAILURE", "1"), c("", "2")] },
+    { ...pr, statusCheckRollup: [c("SUCCESS", "1"), c("FAILURE", "2")] },
+    { ...pr, statusCheckRollup: [c("FAILURE", "1"), c("SUCCESS", "2", "other")] },
+  ];
+  const got = await readOpenPrs(answer(rows), "o/app");
+  expect(got.map((p) => p.failing)).toEqual([[], [], ["title"], ["title"]]);
+});

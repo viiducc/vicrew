@@ -202,3 +202,33 @@ test("only the chosen repos are watched", async () => {
   expect(r.sent).toEqual([]);
   expect(r.cmds.some((c) => c.includes("acme/api"))).toBe(false);
 });
+
+test("a time just before midnight is not skipped", async () => {
+  const r = rig();
+  r.st.profile = ProfileSchema.parse({ ...profile, reminders: { enabled: true, time: "23:59" } });
+  r.st.app = [pr(1, 9 * DAY)];
+  for (let i = 0; i < 6 * 24 * 2; i++) {
+    r.st.now = T0 + i * 10 * 60_000; // never lands on 23:59
+    await r.run();
+  }
+  expect(r.sent).toHaveLength(1);
+});
+
+test("turned on before the set time, it waits for it", async () => {
+  const r = rig();
+  r.st.app = [pr(1, 9 * DAY)];
+  r.st.now = T0 - 2 * HOUR;
+  await r.run();
+  await r.run();
+  expect(r.sent).toEqual([]);
+});
+
+test("failing PRs past the eighth are named at the next check", async () => {
+  const r = rig();
+  r.st.app = Array.from({ length: 12 }, (_, i) => pr(i + 1, HOUR, { statusCheckRollup: failing }));
+  await r.run();
+  await r.run();
+  await r.run();
+  expect(r.sent).toHaveLength(2);
+  for (let i = 1; i <= 12; i++) expect(`${r.sent.join("\n")}\n`).toContain(`https://x/${i}\n`);
+});

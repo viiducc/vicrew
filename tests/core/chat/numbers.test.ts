@@ -430,7 +430,9 @@ test("a lesson is saved by number, as proposed or in the owner's own words", asy
   expect(r.last()?.text).toContain("300");
   await r.say("1 A2 my own\nwords");
   expect(r.learned).toEqual(["lesson 1", "my own words"]);
-  await r.say("1 A2 again");
-  expect(r.learned).toHaveLength(2);
+  await r.say("1 A2");
   expect(r.last()?.text).toContain("Lesson saved");
+  await r.say("1 A2 better words");
+  expect(r.learned).toHaveLength(2);
+  expect(r.last()?.text).toContain("not saved");
 });

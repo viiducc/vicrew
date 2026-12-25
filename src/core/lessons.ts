@@ -34,7 +34,7 @@ export async function draftLesson(ask: Ask, t: Trouble, lang: Lang): Promise<str
     ].join("\n"),
   );
   const line = cleanLine(said ?? "", MAX_ENTRY);
-  if (/^none\W*$/i.test(line)) return undefined;
+  if (/^none\W*$/i.test(line) || /^NONE(?!\p{L})/u.test(line)) return undefined;
   const checked = checkEntry(line);
   return checked.ok ? checked.text : undefined;
 }

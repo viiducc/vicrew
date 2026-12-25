@@ -14,6 +14,28 @@ export type OpenPr = {
 };
 export type Urgent = { number: number; title: string; url: string; createdAt: string };
 
+/** A CheckRun has a name and a conclusion, an older StatusContext a context and a state. */
+type Check = {
+  name?: string;
+  workflowName?: string;
+  conclusion?: string;
+  context?: string;
+  state?: string;
+  startedAt?: string;
+};
+const nameOf = (c: Check) => c.name ?? c.context ?? "?";
+
+/** GitHub also lists the earlier runs of a check on the same commit: only the last one says how it stands. */
+function newest(checks: Check[]): Check[] {
+  const last = new Map<string, Check>();
+  for (const c of checks) {
+    const key = `${c.workflowName ?? ""}\n${nameOf(c)}`;
+    const other = last.get(key);
+    if (!other || (c.startedAt ?? "") >= (other.startedAt ?? "")) last.set(key, c);
+  }
+  return [...last.values()];
+}
+
 const FAILED = new Set(["FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE"]);
 
 async function list<T>(run: Runner, args: string[]): Promise<T[]> {
@@ -27,8 +49,7 @@ export async function readOpenPrs(run: Runner, repo: string): Promise<OpenPr[]> 
   const rows = await list<
     Omit<OpenPr, "repo" | "head" | "failing"> & {
       headRefOid: string;
-      /** A CheckRun has a name and a conclusion, an older StatusContext a context and a state. */
-      statusCheckRollup: { name?: string; conclusion?: string; context?: string; state?: string }[] | null;
+      statusCheckRollup: Check[] | null;
     }
   >(run, [
     "pr",
@@ -48,9 +69,9 @@ export async function readOpenPrs(run: Runner, repo: string): Promise<OpenPr[]> 
     head: headRefOid,
     failing: [
       ...new Set(
-        (statusCheckRollup ?? [])
+        newest(statusCheckRollup ?? [])
           .filter((c) => FAILED.has(c.conclusion || c.state || ""))
-          .map((c) => c.name ?? c.context ?? "?"),
+          .map(nameOf),
       ),
     ],
   }));

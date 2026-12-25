@@ -64,15 +64,13 @@ export function renderStuck(
 }
 
 export function renderFailingChecks(prs: OpenPr[], lang: Lang): string {
-  const { shown, more } = capList(prs, MAX_STUCK);
   return blocks(
     [`❌ ${styled("bad", L(lang, "Kiểm tra tự động bị lỗi", "Checks failed"))}`],
-    ...shown.map((p) => [
+    ...prs.map((p) => [
       `${ref(p.repo, p.number)} ${cleanTitle(p.title, 80)}`,
       `${truncate(p.failing.join(", "), 120)} (commit ${p.head.slice(0, 7)})`,
       p.url,
     ]),
-    more ? [L(lang, `…và ${more} PR nữa`, `…and ${more} more PRs`)] : [],
   );
 }
 

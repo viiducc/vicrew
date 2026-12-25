@@ -16,8 +16,17 @@ test("a lesson is one plain line of at most 300 characters", async () => {
   expect(await say("- **Sum** on the server,\nnot per page. https://bad.example")).toBe(
     "Sum on the server, not per page.",
   );
+  expect(await say("None of the totals may be summed in the client.")).toStartWith("None of");
   expect((await say("word ".repeat(200)))?.length).toBeLessThanOrEqual(300);
-  for (const none of ["NONE", "none.", " ", undefined, `use ghp_${"a".repeat(36)}`])
+  for (const none of [
+    "NONE",
+    "none.",
+    "NONE - bad luck",
+    "NONE. This was a network problem.",
+    " ",
+    undefined,
+    `use ghp_${"a".repeat(36)}`,
+  ])
     expect(await say(none)).toBeUndefined();
 });
 
