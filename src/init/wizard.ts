@@ -15,7 +15,7 @@ export type WizardDeps = {
   env: Record<string, string | undefined>;
   zalo: ZaloSetup;
   discord: DiscordSetup;
-  installLaunchd(profile: string): Promise<void>;
+  installService(profile: string): Promise<void>;
   now?: () => number;
 };
 
@@ -212,9 +212,7 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
       "No code repo is above read, so the reviewer and the work loop are not offered. Raise a repo with `vicrew access set`.",
     );
 
-  const launchdAnswer = await io.ask(
-    "Install the background service (launchd) so vicrew runs by itself? [y/N]: ",
-  );
+  const serviceAnswer = await io.ask("Install the background service so vicrew runs by itself? [y/N]: ");
 
   io.say(SECURITY_GUIDE);
   const mode = await askValid(
@@ -518,8 +516,8 @@ export async function runWizard(io: WizardIO, deps: WizardDeps): Promise<{ ok: b
 
   if (mode === "ci" || mode === "both")
     io.say(`Add the CI workflow to a code repo with: vicrew scan --ci-init --dir <repo> --profile ${name}`);
-  if (yes(launchdAnswer)) {
-    await deps.installLaunchd(name);
+  if (yes(serviceAnswer)) {
+    await deps.installService(name);
     io.say("Background service requested (see any error above).");
   } else {
     io.say(`Skipped. Start it later with: vicrew run --profile ${name}`);

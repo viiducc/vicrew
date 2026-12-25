@@ -18,10 +18,11 @@ import { runDoctor, runReport } from "./core/commands";
 import { compose } from "./core/compose";
 import { composeChat, composeEvents, composeReview, composeWork } from "./core/compose-work";
 import { CHANNEL_SECRETS, eventRepos, loadProfile, loadSecrets } from "./core/config";
-import { acquireLock, releaseLock, runDaemon } from "./core/daemon";
+import { acquireLock, isRunning, releaseLock, runDaemon } from "./core/daemon";
 import { forgetUnwatched, runEventsTick } from "./core/events/tick";
 import { generateReport } from "./core/generate";
 import { Knowledge } from "./core/knowledge";
+import { runExport, runImport } from "./core/move";
 import { isValidProfileName, profileDir } from "./core/paths";
 import { runReminders } from "./core/reminders";
 import { Store } from "./core/state";
@@ -29,14 +30,14 @@ import { plain } from "./core/style";
 import { SAMPLES, TEMPLATE_NAMES } from "./core/templates";
 import { runWorkTick } from "./core/work";
 import { realDiscord } from "./init/discord-setup";
-import { installLaunchd } from "./init/launchd";
+import { installService, removeService, type ServiceOpts } from "./init/service";
 import { runSetup } from "./init/setup";
 import { runWizard } from "./init/wizard";
 import { realZalo } from "./init/zalo-setup";
 import { bunRunner } from "./util/exec";
 
 const USAGE =
-  "usage: vicrew <setup|doctor|access|channel|run|report|work|review|events|reminders|status|scan|templates|office install> [--profile <name>] [--dry-run]";
+  "usage: vicrew <setup|doctor|access|channel|run|report|work|review|events|reminders|status|scan|service|export|import|templates|office install> [--profile <name>] [--dry-run]";
 
 function officeInstall() {
   const home = homedir();
@@ -52,6 +53,17 @@ function officeInstall() {
     },
   });
 }
+
+const serviceOpts = (profile: string): ServiceOpts => ({
+  profile,
+  bunPath: process.execPath,
+  cliPath: join(import.meta.dir, "cli.ts"),
+  home: homedir(),
+  logDir: join(profileDir(profile), "logs"),
+  runner: bunRunner,
+  running: () => isRunning(profileDir(profile)),
+  which: (c) => Bun.which(c),
+});
 
 /** Questions on the terminal. EOF on stdin (closed pipe, Ctrl-D) counts as an empty answer instead of hanging. */
 function terminal() {
@@ -73,7 +85,6 @@ function terminal() {
 
 async function setupCommand(): Promise<number> {
   const io = terminal();
-  let profileName = "default";
   let dir = "";
   try {
     const r = await runSetup(io, {
@@ -82,18 +93,10 @@ async function setupCommand(): Promise<number> {
           env: process.env,
           zalo: realZalo,
           discord: realDiscord,
-          installLaunchd: async (name) => {
-            profileName = name;
-            const res = await installLaunchd({
-              label: `dev.vicrew.${name}`,
-              bunPath: process.execPath,
-              cliPath: join(import.meta.dir, "cli.ts"),
-              profile: name,
-              home: homedir(),
-              logDir: join(profileDir(name), "logs"),
-              runner: bunRunner,
-            });
+          installService: async (name) => {
+            const res = await installService(serviceOpts(name));
             if (!res.ok) io.say(`Could not start the background service: ${res.error}`);
+            if (res.note) io.say(res.note);
           },
         });
         if (w.dir) dir = w.dir;
@@ -110,7 +113,6 @@ async function setupCommand(): Promise<number> {
       herdrPresent: () => existsSync(process.env.HERDR_APP_HOME ?? join(homedir(), ".config", "herdr-app")),
       office: officeInstall,
     });
-    void profileName;
     return r.ok ? 0 : 1;
   } finally {
     io.close();
@@ -220,6 +222,59 @@ export async function main(argv: string[]): Promise<number> {
     const io = terminal();
     try {
       return await runChannel(words, { configPath, secretsPath, io, zalo: realZalo, discord: realDiscord });
+    } finally {
+      io.close();
+    }
+  }
+
+  if (cmd === "service") {
+    const [sub] = rest;
+    if (sub !== "install" && sub !== "remove") {
+      console.error("usage: vicrew service <install|remove> [--profile <name>]");
+      return 1;
+    }
+    if (sub === "install" && !existsSync(configPath)) {
+      console.error(`No profile at ${configPath}. Run \`vicrew setup\` first.`);
+      return 1;
+    }
+    const r = await (sub === "install" ? installService : removeService)(serviceOpts(name));
+    if (!r.ok) console.error(`vicrew: ${r.error}`);
+    else
+      console.log(sub === "install" ? `Running in the background. Logs: ${join(dir, "logs")}` : "Stopped.");
+    if (r.note) console.log(r.note);
+    return r.ok ? 0 : 1;
+  }
+
+  if (cmd === "export") {
+    const day = new Date().toISOString().slice(0, 10);
+    return runExport({
+      dir,
+      name,
+      out: opt("out") ?? `vicrew-${name}-${day}.json.gz`,
+      withSecrets: flag("with-secrets"),
+      home: homedir(),
+      now: Date.now,
+      say: console.log,
+    });
+  }
+
+  if (cmd === "import") {
+    const [file] = rest;
+    if (!file || file.startsWith("--")) {
+      console.error("usage: vicrew import <file> [--profile <name>]");
+      return 1;
+    }
+    const as = opt("profile");
+    const io = terminal();
+    try {
+      return await runImport({
+        file,
+        ...(as ? { as } : {}),
+        dirOf: (n) => profileDir(n),
+        io,
+        runner: bunRunner,
+        home: homedir(),
+      });
     } finally {
       io.close();
     }

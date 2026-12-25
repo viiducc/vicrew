@@ -21,6 +21,13 @@ function looksLikeVicrew(pid: number): boolean {
   return r.exitCode === 0 && /vicrew|cli\.ts/.test(r.stdout.toString());
 }
 
+/** Whether a daemon of the profile in `dir` runs now. */
+export function isRunning(dir: string): boolean {
+  const file = join(dir, "vicrew.pid");
+  const pid = existsSync(file) ? Number(readFileSync(file, "utf8").trim()) : 0;
+  return Number.isInteger(pid) && pid > 0 && alive(pid) && looksLikeVicrew(pid);
+}
+
 export function acquireLock(
   dir: string,
   pid = process.pid,
