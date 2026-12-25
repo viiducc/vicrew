@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Knowledge } from "../../src/core/knowledge";
@@ -72,4 +72,26 @@ test("reindex rebuilds the index from the markdown files (the files are the sour
   again.reindex();
   expect(again.search("survives")[0]?.title).toBe("Durable");
   expect(readdirSync(dir).filter((f) => f.endsWith(".md"))).toHaveLength(1);
+});
+
+test("search gives the whole lesson, up to 600 characters", () => {
+  const k = mk();
+  const lesson = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
+  const note = { situation: "s", evidence: "e", tags: [] };
+  k.add({ ...note, title: "Whole", lesson });
+  k.add({ ...note, title: "Endless", lesson: "z".repeat(900) });
+  expect(k.search("word39")[0]?.lesson).toBe(lesson);
+  expect(k.search("endless")[0]?.lesson).toHaveLength(600);
+});
+
+test("reindex forgets deleted files, for every open knowledge base", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vicrew-k-"));
+  const k = new Knowledge(dir);
+  const other = new Knowledge(dir);
+  const p = k.add({ title: "Gone", situation: "s", lesson: "l", evidence: "e", tags: [] });
+  k.add({ title: "Stays", situation: "s", lesson: "l", evidence: "e", tags: [] });
+  rmSync(p);
+  k.reindex();
+  expect(other.search("gone")).toEqual([]);
+  expect(other.search("stays")).toHaveLength(1);
 });

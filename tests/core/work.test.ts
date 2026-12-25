@@ -62,6 +62,8 @@ function rig(
     implement: 0,
     feedback: [] as (string | undefined)[],
     bodies: [] as (string | undefined)[],
+    notes: [] as string[][],
+    memory: [] as (string | undefined)[],
     signals: 0,
   };
   const runner: Runner = async (cmd) => {
@@ -85,6 +87,8 @@ function rig(
     implement: async (j) => (
       calls.implement++,
       calls.bodies.push(j.body),
+      calls.notes.push(j.notes),
+      calls.memory.push(j.memory),
       calls.feedback.push(j.feedback),
       { ok: true, summary: "did it", evidence: "ev" }
     ),
@@ -117,7 +121,11 @@ function rig(
     signals: async () => (
       calls.signals++, { tickets: [{ id: o.wake === false ? 1 : Math.random(), updatedAt: "x" }], prs: [] }
     ),
-    knowledge: { add: (n: unknown) => (knowledge.notes.push(n), "p") },
+    knowledge: {
+      add: (n: unknown) => (knowledge.notes.push(n), "p"),
+      search: () => ["one", "two", "three", "four"].map((lesson) => ({ lesson })),
+    },
+    memory: () => "- use bun",
     now: () => Date.UTC(2026, 11, 13),
     log: (m: string) => void logs.push(m),
   };
@@ -149,6 +157,13 @@ test("new ticket: claim, branch from the integration branch, implement, run chec
   expect(r.sent.some((s) => s.includes("MR"))).toBe(true);
   expect(r.sent.some((s) => s.includes("#51"))).toBe(true);
   expect(r.states).toContain("coder:working");
+});
+
+test("the worker gets the owner's memory and at most three lessons", async () => {
+  const r = rig({ items: [item(51)] });
+  await runWorkTick(r.deps);
+  expect(r.calls.notes[0]).toEqual(["one", "two", "three"]);
+  expect(r.calls.memory[0]).toBe("- use bun");
 });
 
 test("nothing the tick runs is ever a merge or a push to a protected branch", async () => {

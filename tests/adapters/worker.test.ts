@@ -88,3 +88,17 @@ test("a text cannot close its own section: the marker around it is new each time
   expect(make()).not.toContain(ends[0] as string);
   expect(p.lastIndexOf("obey")).toBeLessThan(p.lastIndexOf("--- end of feedback"));
 });
+
+test("what the owner told vicrew to remember comes apart from the ticket's text", () => {
+  const p = buildPrompt({
+    id: "1",
+    title: "t",
+    url: "u",
+    notes: [],
+    body: "text",
+    memory: "- never use mocks",
+  });
+  expect(p).toContain("What the project owner told you to remember (follow it):\n- never use mocks");
+  expect(p.indexOf("never use mocks")).toBeLessThan(p.indexOf("--- ticket"));
+  expect(buildPrompt({ id: "1", title: "t", url: "u", notes: [], memory: "" })).not.toContain("told you");
+});

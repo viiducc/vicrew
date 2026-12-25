@@ -10,7 +10,12 @@ export type Note = {
   tags: string[];
   date?: string;
 };
-export type Hit = { path: string; title: string; snippet: string };
+/** `lesson` is cut at `MAX_LESSON`. */
+export type Hit = { path: string; title: string; lesson: string };
+
+const MAX_LESSON = 600;
+/** How many lessons go into one prompt. */
+export const LESSONS_USED = 3;
 
 const slug = (s: string) =>
   s
@@ -34,6 +39,7 @@ export class Knowledge {
   constructor(private dir: string) {
     mkdirSync(dir, { recursive: true });
     this.db = new Database(join(dir, ".index.sqlite"));
+    this.db.run("PRAGMA busy_timeout = 5000"); // the chat and the work loop both open it
     this.db.run(
       "CREATE VIRTUAL TABLE IF NOT EXISTS notes USING fts5(title, situation, lesson, evidence, tags, path UNINDEXED)",
     );
@@ -57,12 +63,15 @@ export class Knowledge {
       .run(title, section(md, "Situation"), section(md, "Lesson"), section(md, "Evidence"), tags, path);
   }
 
+  /** Makes the index match the files, which the owner may have changed or deleted. */
   reindex(): void {
-    this.db.run("DELETE FROM notes");
-    for (const f of readdirSync(this.dir).filter((f) => f.endsWith(".md"))) {
-      const p = join(this.dir, f);
-      this.index(p, readFileSync(p, "utf8"));
-    }
+    this.db.transaction(() => {
+      this.db.run("DELETE FROM notes");
+      for (const f of readdirSync(this.dir).filter((f) => f.endsWith(".md"))) {
+        const p = join(this.dir, f);
+        this.index(p, readFileSync(p, "utf8"));
+      }
+    })();
   }
 
   search(query: string, limit = 5): Hit[] {
@@ -70,10 +79,8 @@ export class Knowledge {
     if (terms.length === 0) return [];
     const q = terms.map((t) => `"${t}"`).join(" OR ");
     const rows = this.db
-      .query(
-        "SELECT title, path, snippet(notes, 2, '[', ']', '…', 12) AS snippet FROM notes WHERE notes MATCH ? ORDER BY bm25(notes) LIMIT ?",
-      )
+      .query("SELECT title, path, lesson FROM notes WHERE notes MATCH ? ORDER BY bm25(notes) LIMIT ?")
       .all(q, limit) as Hit[];
-    return rows;
+    return rows.map((r) => ({ ...r, lesson: r.lesson.slice(0, MAX_LESSON) }));
   }
 }

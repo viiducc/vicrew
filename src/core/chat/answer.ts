@@ -5,6 +5,7 @@ import type { Profile } from "../config";
 import { describeEvents } from "../events/describe";
 import type { InboxEvent } from "../events/types";
 import { cleanText, dropHidden, shortRepo } from "../format";
+import { LESSONS_USED } from "../knowledge";
 import { takeRequests } from "../requests";
 import { localDate } from "../schedule";
 import { bold } from "../style";
@@ -16,7 +17,7 @@ import { LABELS, offerActions, renderCard } from "./offer";
 export type AnswerDeps = ChatDeps & {
   /** One question to the model, which has no tools. Undefined when it did not answer. */
   ask: (prompt: string) => Promise<string | undefined>;
-  notes: (q: string) => { snippet: string }[];
+  notes: (q: string) => { lesson: string }[];
   /** What the owner told vicrew to remember. */
   memory: () => string;
   ticket: (n: number) => Promise<Ticket | undefined>;
@@ -154,7 +155,7 @@ export function withAnswers(d: AnswerDeps): ChatDeps {
   };
 
   const prompt = async (q: Question, p: Profile, kinds: ActionKind[]): Promise<string> => {
-    const notes = d.notes(q.text).slice(0, 5);
+    const notes = d.notes(q.text).slice(0, LESSONS_USED);
     const memory = d.memory();
     // `gh pr view` leaves these out
     const inline = describeEvents(
@@ -171,7 +172,7 @@ export function withAnswers(d: AnswerDeps): ChatDeps {
       "",
       `CREW STATUS: ${crew(p)}`,
       ...(memory ? ["", "WHAT THE OWNER TOLD YOU TO REMEMBER:", memory] : []),
-      ...(notes.length ? ["", "NOTES:", ...notes.map((n) => `- ${n.snippet}`)] : []),
+      ...(notes.length ? ["", "NOTES:", ...notes.map((n) => `- ${n.lesson}`)] : []),
       ...(q.about
         ? [
             "",

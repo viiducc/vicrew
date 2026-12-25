@@ -3,7 +3,10 @@ export type WorkInput = {
   title: string;
   url: string;
   worktree: string;
+  /** Lessons from earlier work. */
   notes: string[];
+  /** What the owner told vicrew to remember. */
+  memory?: string;
   /** The ticket's text, written by anyone who can open one. */
   body?: string;
   feedback?: string;

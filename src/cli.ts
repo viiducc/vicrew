@@ -21,6 +21,7 @@ import { CHANNEL_SECRETS, eventRepos, loadProfile, loadSecrets } from "./core/co
 import { acquireLock, releaseLock, runDaemon } from "./core/daemon";
 import { forgetUnwatched, runEventsTick } from "./core/events/tick";
 import { generateReport } from "./core/generate";
+import { Knowledge } from "./core/knowledge";
 import { isValidProfileName, profileDir } from "./core/paths";
 import { plain } from "./core/style";
 import { SAMPLES, TEMPLATE_NAMES } from "./core/templates";
@@ -316,6 +317,7 @@ export async function main(argv: string[]): Promise<number> {
     forgetUnwatched(c.store, profile.events.enabled ? eventRepos(profile) : []);
     const cards = new Cards(c.store, Date.now);
     cards.prune(); // here and daily, because with events off nothing else erases old texts
+    new Knowledge(join(dir, "knowledge")).reindex(); // files changed by hand while it was stopped count
     const runner = serialWrites(bunRunner); // shared, so jobs side by side never write to GitHub at once
     await runDaemon({
       profile,

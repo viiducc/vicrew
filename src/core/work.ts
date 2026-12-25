@@ -15,6 +15,7 @@ import { resolveAccess, withAccess } from "./access";
 import type { Profile } from "./config";
 import { dropHidden } from "./format";
 import { checkCommand, GuardDenied, type GuardOpts, recordDenied, redactUrls, tokenize } from "./guard";
+import { LESSONS_USED } from "./knowledge";
 import { type Action, decide } from "./loop";
 import { pickNextItems } from "./report";
 import { dropFix, dropTake, fixRequest, requestFix, takeRequests } from "./requests";
@@ -46,8 +47,10 @@ export type WorkDeps = {
       evidence: string;
       tags: string[];
     }) => string;
-    search?: (q: string) => { snippet: string }[];
+    search?: (q: string) => { lesson: string }[];
   };
+  /** What the owner told vicrew to remember. */
+  memory?: () => string;
   now: () => number;
   log: (m: string) => void;
 };
@@ -209,13 +212,15 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
 
   const implement = async (j: Job, feedback?: string): Promise<void> => {
     state("coder", "working", `#${j.id}`);
-    const notes = d.knowledge?.search?.(j.title).map((h) => h.snippet) ?? [];
+    const notes = (d.knowledge?.search?.(j.title) ?? []).slice(0, LESSONS_USED).map((h) => h.lesson);
+    const memory = d.memory?.();
     const res = await d.worker.implement({
       id: j.id,
       title: j.title,
       url: j.url,
       worktree: j.worktree,
       notes,
+      ...(memory ? { memory } : {}),
       ...(j.body ? { body: j.body } : {}),
       ...(feedback ? { feedback } : {}),
       ...(w.playbook ? { playbook: w.playbook } : {}),

@@ -77,7 +77,7 @@ function rig() {
       prompts.push(p);
       return typeof st.reply === "function" ? st.reply() : st.reply;
     },
-    notes: () => [{ snippet: "sum on the server" }],
+    notes: () => [{ lesson: "sum on the server" }],
     memory: () => st.memory,
     ticket: async (x) => st.tickets[x],
     overview: async () => "2 open PRs",

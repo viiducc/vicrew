@@ -54,6 +54,7 @@ export function composeWork(
     },
     signals: () => collectSignals(runner, { trackerRepo: profile.tracker.repo, repos: profile.vcs.repos }),
     knowledge: new Knowledge(join(dir, "knowledge")),
+    memory: () => new Memory(dir).text(),
     now: Date.now,
     log,
   };
