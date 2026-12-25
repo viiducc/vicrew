@@ -45,7 +45,11 @@ export async function runReminders(d: RemindersDeps): Promise<void> {
   const prs: OpenPr[] = [];
   for (const r of repos)
     prs.push(...(await read(`prs ${repoKey(r)}`, () => readOpenPrs(d.runner, r))).filter((x) => !x.isDraft));
-  const taken = [p.tracker.claimLabel, p.tracker.doneLabel].filter((l) => l !== undefined);
+  const taken = {
+    ...(p.tracker.claimLabel ? { claimLabel: p.tracker.claimLabel } : {}),
+    ...(p.tracker.doneLabel ? { doneLabel: p.tracker.doneLabel } : {}),
+    gaveUp: JSON.parse(d.store.getKv("work:skip") || "[]") as string[],
+  };
   const tickets = await read("tickets", () => readUrgent(d.runner, p.tracker.repo, o.urgentLabel, taken));
 
   // a key starts with its source, so an unreadable source keeps what was told about it

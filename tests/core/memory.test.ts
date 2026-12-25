@@ -96,3 +96,17 @@ test("hideMemory takes out what was quoted and leaves the rest", () => {
   // one or two words are ordinary words, not a quote
   expect(hideMemory("Run with: use bun", memory)).toBe("Run with: use bun");
 });
+
+test("a shown id stays with its line when the file is edited by hand afterwards", () => {
+  writeFileSync(file(), "- first\n- second\n");
+  expect(m.list()).toEqual([
+    { id: "M1", text: "first" },
+    { id: "M2", text: "second" },
+  ]);
+  const shown = readFileSync(file(), "utf8");
+  m.list();
+  expect(readFileSync(file(), "utf8")).toBe(shown);
+  writeFileSync(file(), `- new on top\n${shown}`);
+  expect(m.remove("M1")).toEqual({ id: "M1", text: "first" });
+  expect(m.list().map((e) => e.text)).toEqual(["new on top", "second"]);
+});

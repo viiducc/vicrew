@@ -77,12 +77,15 @@ export async function readOpenPrs(run: Runner, repo: string): Promise<OpenPr[]> 
   }));
 }
 
-/** Open tickets with this label that nobody has: no assignee and none of the labels in `taken`. */
+/**
+ * Open tickets with this label that nobody has: no assignee and none of the labels in `taken`. One the crew
+ * gave up on keeps `claimLabel`, which then says nothing.
+ */
 export async function readUrgent(
   run: Runner,
   repo: string,
   label: string,
-  taken: string[],
+  taken: { claimLabel?: string; doneLabel?: string; gaveUp?: string[] },
 ): Promise<Urgent[]> {
   const rows = await list<Urgent & { assignees: unknown[]; labels: { name: string }[] }>(run, [
     "issue",
@@ -98,8 +101,15 @@ export async function readUrgent(
     "--json",
     "number,title,url,createdAt,assignees,labels",
   ]);
-  const skip = new Set(taken.map((l) => l.toLowerCase()));
+  const gaveUp = new Set(taken.gaveUp);
+  const has = (t: (typeof rows)[number], label?: string) =>
+    label !== undefined && t.labels.some((l) => l.name.toLowerCase() === label.toLowerCase());
   return rows
-    .filter((t) => t.assignees.length === 0 && !t.labels.some((l) => skip.has(l.name.toLowerCase())))
+    .filter(
+      (t) =>
+        t.assignees.length === 0 &&
+        !has(t, taken.doneLabel) &&
+        (!has(t, taken.claimLabel) || gaveUp.has(String(t.number))),
+    )
     .map(({ assignees: _, labels: __, ...t }) => t);
 }

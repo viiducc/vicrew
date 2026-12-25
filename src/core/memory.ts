@@ -43,7 +43,8 @@ export class Memory {
     this.file = join(dir, "MEMORY.md");
   }
 
-  private read(): { lines: Line[]; next: number } {
+  /** `numbered` tells that a line got an id the file does not have yet. */
+  private read(): { lines: Line[]; next: number; numbered: boolean } {
     const raw = existsSync(this.file) ? readFileSync(this.file, "utf8") : "";
     const all = raw.split(/\r?\n/);
     const counter = /^<!-- next: (\d+) -->$/;
@@ -51,6 +52,7 @@ export class Memory {
     let next = Math.max(1, Number(all.map((l) => counter.exec(l)?.[1]).find(Boolean) ?? 1));
     for (const n of ids) next = Math.max(next, n + 1);
     const used = new Set<string>();
+    let numbered = false;
     const lines = all
       .filter((l) => !counter.test(l))
       .map((l): Line => {
@@ -59,10 +61,11 @@ export class Memory {
         // a line written by hand has no id, or a copied one
         const id = m[1] && !used.has(m[1]) ? m[1] : `M${next++}`;
         used.add(id);
+        if (id !== m[1]) numbered = true;
         return { raw: `- [${id}] ${m[2]}`, entry: { id, text: m[2] } };
       });
     while (lines.at(-1)?.raw.trim() === "") lines.pop();
-    return { lines, next };
+    return { lines, next, numbered };
   }
 
   private write(lines: Line[], next: number): void {
@@ -75,8 +78,11 @@ export class Memory {
     renameSync(tmp, this.file);
   }
 
+  /** Stores the ids it hands out, so a later edit by hand cannot move one to another line. */
   list(): Entry[] {
-    return this.read().lines.flatMap((l) => l.entry ?? []);
+    const { lines, next, numbered } = this.read();
+    if (numbered) this.write(lines, next);
+    return lines.flatMap((l) => l.entry ?? []);
   }
 
   /** Characters used of `MAX_MEMORY`. */
