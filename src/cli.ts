@@ -23,6 +23,8 @@ import { forgetUnwatched, runEventsTick } from "./core/events/tick";
 import { generateReport } from "./core/generate";
 import { Knowledge } from "./core/knowledge";
 import { isValidProfileName, profileDir } from "./core/paths";
+import { runReminders } from "./core/reminders";
+import { Store } from "./core/state";
 import { plain } from "./core/style";
 import { SAMPLES, TEMPLATE_NAMES } from "./core/templates";
 import { runWorkTick } from "./core/work";
@@ -34,7 +36,7 @@ import { realZalo } from "./init/zalo-setup";
 import { bunRunner } from "./util/exec";
 
 const USAGE =
-  "usage: vicrew <setup|doctor|access|channel|run|report|work|review|events|status|scan|templates|office install> [--profile <name>] [--dry-run]";
+  "usage: vicrew <setup|doctor|access|channel|run|report|work|review|events|reminders|status|scan|templates|office install> [--profile <name>] [--dry-run]";
 
 function officeInstall() {
   const home = homedir();
@@ -229,7 +231,7 @@ export async function main(argv: string[]): Promise<number> {
     return r.ok ? 0 : 1;
   }
 
-  if (["report", "run", "status", "work", "review", "events"].includes(cmd)) {
+  if (["report", "run", "status", "work", "review", "events", "reminders"].includes(cmd)) {
     if (!existsSync(configPath)) {
       console.error(`No profile at ${configPath}. Run \`vicrew setup\` first.`);
       return 1;
@@ -298,6 +300,26 @@ export async function main(argv: string[]): Promise<number> {
       return 0;
     }
 
+    if (cmd === "reminders") {
+      // what a first look would tell now; nothing is sent or remembered
+      let told = false;
+      await runReminders({
+        profile: { ...profile, reminders: { ...profile.reminders, time: "00:00" } },
+        store: new Store(":memory:"),
+        runner: bunRunner,
+        notifier: {
+          send: async (t) => {
+            console.log(`${told ? "\n---\n\n" : ""}${plain(t)}`);
+            told = true;
+            return { ok: true };
+          },
+        },
+        now: Date.now,
+        log: console.error,
+      });
+      if (!told) console.log("Nothing to remind of.");
+      return 0;
+    }
     if (cmd === "status") {
       console.log(`profile: ${profile.name}\nlast report: ${c.store.getKv("lastReportDate") ?? "never"}`);
       return 0;
@@ -359,6 +381,13 @@ export async function main(argv: string[]): Promise<number> {
         ? {
             events: () => runEventsTick(composeEvents(profile, c, console.log)),
             eventsEveryTicks: Math.max(1, Math.round(profile.events.pollSeconds / 60)),
+          }
+        : {}),
+      ...(profile.reminders.enabled
+        ? {
+            reminders: () =>
+              runReminders({ profile, ...c, runner: bunRunner, now: Date.now, log: console.log }),
+            remindersEveryTicks: Math.max(1, Math.round(profile.reminders.pollSeconds / 60)),
           }
         : {}),
       ...(profile.chat.enabled

@@ -252,3 +252,25 @@ test("the daily cap for events follows the channels unless it is set", () => {
 test("chat is off unless turned on", () => {
   expect(ProfileSchema.parse(minimal).chat).toEqual({ enabled: false, maxPerDay: 50, model: "sonnet" });
 });
+
+test("reminders: off by default, with every default filled in, and only for the profile's code repos", () => {
+  const p = {
+    name: "t",
+    tracker: { type: "github", repo: "o/tickets" },
+    vcs: { type: "github", repos: ["o/app"], integrationBranch: "develop" },
+  };
+  expect(ProfileSchema.parse(p).reminders).toEqual({
+    enabled: false,
+    time: "09:00",
+    prIdleHours: 48,
+    urgentLabel: "P1",
+    urgentHours: 24,
+    againDays: 3,
+    pollSeconds: 600,
+  });
+  expect(ProfileSchema.parse({ ...p, reminders: { enabled: true } }).reminders.time).toBe("09:00");
+  expect(ProfileSchema.safeParse({ ...p, reminders: { pollSeconds: 60 } }).success).toBe(false);
+  expect(ProfileSchema.safeParse({ ...p, reminders: { repos: ["O/App"] } }).success).toBe(true);
+  const bad = ProfileSchema.safeParse({ ...p, reminders: { repos: ["o/tickets"] } });
+  expect(bad.error?.issues[0]?.path).toEqual(["reminders", "repos"]);
+});
