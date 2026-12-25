@@ -101,6 +101,30 @@ test("a sticker, or a message Zalo keeps to itself, arrives as empty text", asyn
   expect(texts(r.got)).toEqual(["", ""]);
 });
 
+test("a message with a link carries its words in the caption, a photo stays empty", async () => {
+  const link = {
+    link_url: "https://example.com",
+    title: "Example Domain",
+    description: "",
+    thumbnail_url: "",
+  };
+  const r = rig([
+    {
+      ok: true,
+      result: update(
+        "1",
+        undefined,
+        { ...link, caption: "see https://example.com" },
+        "message.link.received",
+      ),
+    },
+    { ok: true, result: update("2", undefined, { ...link, caption: "" }, "message.link.received") },
+    { ok: true, result: update("3", undefined, { caption: "look at this" }, "message.image.received") },
+  ]);
+  await r.run();
+  expect(texts(r.got)).toEqual(["see https://example.com", "https://example.com", ""]);
+});
+
 test("a message is handled once, also after a restart, and old ids are forgotten", async () => {
   const again = { ok: true, result: update("7", "x") };
   const r = rig([again, again]);

@@ -69,8 +69,13 @@ type Update = {
     from?: { is_bot?: boolean };
     chat?: { id?: string; chat_type?: string };
     text?: string;
+    caption?: string;
+    link_url?: string;
   };
 };
+/** What the owner typed. With a link in it Zalo sends a caption, not a text; a photo's words alone would mislead. */
+const words = (m: NonNullable<Update["message"]>): string =>
+  m.text ?? (m.link_url ? m.caption || m.link_url : "");
 /** `code` is Zalo's error code or else the HTTP status. */
 type Reply = { ok: true; result?: unknown } | { ok: false; code?: number; error: string };
 /** Remembers which messages were handled: Zalo has no way to say that one arrived. */
@@ -172,7 +177,7 @@ export class ZaloNotifier implements Channel {
       return true;
     }
     const at = typeof m.date === "number" ? { at: m.date } : {};
-    h.onInput({ kind: "text", text: m.text ?? "", messageRef: m.message_id, ...at }).catch((e) =>
+    h.onInput({ kind: "text", text: words(m), messageRef: m.message_id, ...at }).catch((e) =>
       this.log(`zalo: input not handled: ${e instanceof Error ? e.message : String(e)}`),
     );
     return true;
