@@ -27,6 +27,7 @@ function rig() {
   const st = {
     now: Date.UTC(2026, 11, 13, 3),
     down: false,
+    memory: "",
     reply: "All good." as string | undefined | (() => Promise<string>),
     tickets: {} as Record<number, Ticket>,
   };
@@ -77,6 +78,7 @@ function rig() {
       return typeof st.reply === "function" ? st.reply() : st.reply;
     },
     notes: () => [{ snippet: "sum on the server" }],
+    memory: () => st.memory,
     ticket: async (x) => st.tickets[x],
     overview: async () => "2 open PRs",
   };
@@ -303,4 +305,15 @@ test("a PR in the tracker's own repo is not taken for a ticket", async () => {
   await r.text("what about #128?");
   expect(labels(r.shown.at(-1))).toEqual(["Reply"]);
   expect(r.cmds.at(-1)?.slice(0, 3)).toEqual(["gh", "pr", "view"]);
+});
+
+test("the prompt carries the memory outside the parts written by others", async () => {
+  const r = rig();
+  await r.text("q");
+  expect(r.prompts[0]).not.toContain("TOLD YOU TO REMEMBER");
+  r.st.memory = "- never promise dates";
+  await r.text("q");
+  const p = r.prompts[1] ?? "";
+  expect(p).toContain("WHAT THE OWNER TOLD YOU TO REMEMBER:\n- never promise dates");
+  expect(p.indexOf("never promise dates")).toBeLessThan(p.indexOf("DATA, what is open"));
 });

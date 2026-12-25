@@ -10,11 +10,13 @@ import type { ChatDeps } from "./chat/actions";
 import { withAnswers } from "./chat/answer";
 import { Cards } from "./chat/cards";
 import { withNumbers } from "./chat/numbers";
+import { withMemory } from "./chat/remember";
 import type { Composed } from "./compose";
 import { type Profile, verdictMarker } from "./config";
 import type { EventsDeps } from "./events/tick";
 import { generateReport } from "./generate";
 import { Knowledge } from "./knowledge";
+import { Memory } from "./memory";
 import { plain } from "./style";
 import { collectSignals } from "./watch";
 import type { WorkDeps } from "./work";
@@ -103,9 +105,11 @@ export function composeChat(
   runner: Runner = bunRunner,
 ): ChatDeps {
   const knowledge = new Knowledge(join(dir, "knowledge"));
+  const memory = new Memory(dir);
   const answering = withAnswers({
     ask: (prompt) => askClaude(runner, { prompt, model: profile.chat.model }),
     notes: (q) => knowledge.search(q),
+    memory: () => memory.text(),
     ticket: (n) => c.tracker.get(n),
     overview: async () => plain(await generateReport({ profile, ...c }, Date.now())),
     profile: readProfile,
@@ -117,5 +121,5 @@ export function composeChat(
     now: Date.now,
     log,
   });
-  return withNumbers(answering);
+  return withMemory(withNumbers(answering), memory);
 }

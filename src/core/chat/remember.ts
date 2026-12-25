@@ -1,0 +1,73 @@
+import { type Added, MAX_ENTRY, MAX_MEMORY, type Memory } from "../memory";
+import type { ChatDeps } from "./actions";
+
+type Command = { do: "add"; text: string } | { do: "remove"; id: string } | { do: "list" };
+
+/** `nhớ: text`, `quên M3` or `bộ nhớ`, also in English or without accents. A sentence that only starts alike is none. */
+export function parseMemory(raw: string): Command | undefined {
+  const text = raw.normalize("NFC").trim();
+  const add = /^(?:nhớ|nho|remember)\s*:\s*(\S[\s\S]*)$/iu.exec(text)?.[1];
+  if (add) return { do: "add", text: add };
+  const id = /^(?:quên|quen|forget)\s+(M\d+)$/iu.exec(text)?.[1];
+  if (id) return { do: "remove", id: id.toUpperCase() };
+  return /^(?:bộ nhớ|bo nho|memory)$/iu.test(text) ? { do: "list" } : undefined;
+}
+
+const SHOWN = 90; // enough to recognise an entry when the list says what could go
+
+/** Lets the owner say what to remember. Read before anything else, so a command is never posted as a reply. */
+export function withMemory(d: ChatDeps, memory: Memory): ChatDeps {
+  const vi = d.lang === "vi";
+  const list = (max = Number.POSITIVE_INFINITY) =>
+    memory
+      .list()
+      .map((e) => `${e.id} · ${e.text.length > max ? `${e.text.slice(0, max - 1)}…` : e.text}`)
+      .join("\n");
+  const refused = (why: (Added & { ok: false })["why"]): string => {
+    switch (why) {
+      case "secret":
+        return vi
+          ? "⛔ Chưa lưu: nội dung giống mật khẩu hoặc token. Hãy xóa tin đó đi."
+          : "⛔ Not stored: this looks like a password or token. Please delete that message.";
+      case "same":
+        return vi ? "Đã có sẵn trong bộ nhớ." : "This is remembered already.";
+      case "full":
+        return vi
+          ? `⛔ Chưa lưu: bộ nhớ đã đầy (${memory.size()}/${MAX_MEMORY}). Hãy bỏ bớt, ví dụ: quên ${memory.list()[0]?.id ?? "M1"}\n\n${list(SHOWN)}`
+          : `⛔ Not stored: the memory is full (${memory.size()}/${MAX_MEMORY}). Remove something, such as: forget ${memory.list()[0]?.id ?? "M1"}\n\n${list(SHOWN)}`;
+      case "long":
+        return vi
+          ? `⛔ Chưa lưu: mỗi điều tối đa ${MAX_ENTRY} ký tự.`
+          : `⛔ Not stored: at most ${MAX_ENTRY} characters each.`;
+      case "empty":
+        return vi ? "⛔ Chưa lưu: nội dung đang trống." : "⛔ Not stored: there is no text.";
+    }
+  };
+  const run = (c: Command): string => {
+    if (c.do === "add") {
+      const r = memory.add(c.text);
+      if (!r.ok) return refused(r.why);
+      return `🧠 ${vi ? "Đã nhớ" : "Remembered"} ${r.entry.id} · ${r.entry.text}\n${vi ? "Bỏ đi thì gửi" : "To remove it, send"}: ${vi ? "quên" : "forget"} ${r.entry.id}`;
+    }
+    if (c.do === "remove") {
+      const gone = memory.remove(c.id);
+      if (!gone) return vi ? `Không có ${c.id} trong bộ nhớ.` : `There is no ${c.id} in the memory.`;
+      return `${vi ? "Đã quên" : "Forgotten"} ${gone.id} · ${gone.text}`;
+    }
+    if (!memory.list().length)
+      return vi
+        ? "Bộ nhớ đang trống. Để lưu, gửi: nhớ: <điều cần nhớ>"
+        : "Nothing is remembered yet. To add something, send: remember: <text>";
+    return `🧠 ${vi ? "Bộ nhớ" : "Memory"} (${memory.size()}/${MAX_MEMORY})\n\n${list()}`;
+  };
+  return {
+    ...d,
+    text: async (i) => {
+      const c = parseMemory(i.text);
+      if (!c) return d.text?.(i);
+      const channel = d.channels.find((x) => x.name === i.channel);
+      const r = await channel?.send(run(c));
+      if (r && !r.ok) d.log(`chat: message not sent to ${i.channel}: ${r.error ?? "unknown error"}`);
+    },
+  };
+}

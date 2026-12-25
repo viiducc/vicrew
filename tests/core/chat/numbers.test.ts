@@ -66,6 +66,7 @@ function rig() {
           return "An answer.";
         },
         notes: () => [],
+        memory: () => "",
         ticket: async () => undefined,
         overview: async () => "",
       }),
