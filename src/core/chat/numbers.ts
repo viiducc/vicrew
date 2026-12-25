@@ -1,8 +1,10 @@
 import type { ChannelName, ChatInput } from "../../adapters/notify/types";
 import { shortRepo } from "../format";
+import { checkEntry } from "../memory";
 import { type ChatDeps, runAction } from "./actions";
 import type { StoredCard } from "./cards";
 import { renderCard } from "./offer";
+import { explain } from "./remember";
 
 const MINUTE = 60_000;
 const REPLY_MS = 10 * MINUTE;
@@ -87,6 +89,12 @@ export function withNumbers(d: ChatDeps): ChatDeps {
         const none = vi ? `Tin ${card.code} không có số ${n}` : `${card.code} has no number ${n}`;
         return channel.sendCard({ ...shown, text: `${none} · ${where(card)}` }).then(() => {});
       }
+      if (a.kind === "learn" && reply !== undefined && a.state === "open") {
+        const checked = checkEntry(reply);
+        if (checked.ok) return run(a.id, checked.text);
+        return say(explain(checked.why, d.lang));
+      }
+      if (a.kind === "learn") return run(a.id);
       if (a.kind !== "reply") {
         if (reply === undefined) return run(a.id);
         return say(

@@ -16,6 +16,7 @@ import type { Profile } from "./config";
 import { dropHidden } from "./format";
 import { checkCommand, GuardDenied, type GuardOpts, recordDenied, redactUrls, tokenize } from "./guard";
 import { LESSONS_USED } from "./knowledge";
+import type { Trouble } from "./lessons";
 import { type Action, decide } from "./loop";
 import { pickNextItems } from "./report";
 import { dropFix, dropTake, fixRequest, requestFix, takeRequests } from "./requests";
@@ -39,16 +40,9 @@ export type WorkDeps = {
   scan: (dir: string) => Promise<ScanOutcome>;
   evidenceRoot?: string;
   signals: () => Promise<Signals>;
-  knowledge?: {
-    add: (n: {
-      title: string;
-      situation: string;
-      lesson: string;
-      evidence: string;
-      tags: string[];
-    }) => string;
-    search?: (q: string) => { lesson: string }[];
-  };
+  knowledge?: { search: (q: string) => { lesson: string }[] };
+  /** Proposes a lesson to the owner. Nothing is kept without their word. */
+  learn?: (t: Trouble) => Promise<void>;
   /** What the owner told vicrew to remember. */
   memory?: () => string;
   now: () => number;
@@ -74,7 +68,6 @@ export type Job = {
   secFixes: number;
   phase: "implementing" | "awaiting-review";
   summary?: string;
-  evidence?: string;
   prNumber?: number;
   prUrl?: string;
   /** A finished fix whose push failed for the network: push it again without another worker run. */
@@ -82,6 +75,8 @@ export type Job = {
   /** What the owner's fix request said when the worker last got it. */
   askedFor?: string;
   body?: string;
+  /** What reviews and checks found wrong, newest last. */
+  trouble?: string[];
 };
 
 export function readJob(store: Store): Job | undefined {
@@ -126,6 +121,8 @@ const slug = (s: string) =>
     .slice(0, 30) || "work";
 const ticketNumber = (id: string) => /(\d+)$/.exec(id)?.[1] ?? id;
 const MAX_STEPS = 8;
+const MAX_TROUBLES = 3;
+const MAX_TROUBLE = 1500;
 const MAX_BODY = 8000;
 /** The first line of a failed git or gh command that says why, without URL credentials. */
 const whyFailed = (r: RunResult) =>
@@ -168,6 +165,16 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
         JSON.stringify([...(JSON.parse(d.store.getKv("work:skip") || "[]") as string[]), id]),
       );
   };
+  const wrong = (j: Job, what: string) => {
+    j.trouble = [...(j.trouble ?? []), what.slice(0, MAX_TROUBLE)].slice(-MAX_TROUBLES);
+  };
+  /** Runs after the job ended, so a slow or failed model cannot hold it. */
+  const learn = async (j: Job, how: Trouble["how"]) => {
+    const { id, title, url, repo } = j;
+    await d
+      .learn?.({ how, ticket: { id, title, url, repo }, notes: j.trouble ?? [] })
+      .catch((e) => d.log(`lesson: ${e instanceof Error ? e.message : String(e)}`));
+  };
   const state = (role: string, s: "idle" | "working" | "done" | "blocked", detail?: string) =>
     d.visual.setState(role, s, detail);
   const checks = async (j: Job): Promise<boolean> => {
@@ -188,6 +195,8 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
     );
     state("coder", "blocked", `#${j.id}`);
     endJob(j.id, "gave up");
+    wrong(j, reason);
+    await learn(j, "gave up");
   };
 
   /**
@@ -212,7 +221,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
 
   const implement = async (j: Job, feedback?: string): Promise<void> => {
     state("coder", "working", `#${j.id}`);
-    const notes = (d.knowledge?.search?.(j.title) ?? []).slice(0, LESSONS_USED).map((h) => h.lesson);
+    const notes = (d.knowledge?.search(j.title) ?? []).slice(0, LESSONS_USED).map((h) => h.lesson);
     const memory = d.memory?.();
     const res = await d.worker.implement({
       id: j.id,
@@ -226,7 +235,6 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
       ...(w.playbook ? { playbook: w.playbook } : {}),
     });
     j.summary = res.summary;
-    if (res.evidence) j.evidence = res.evidence;
     state("tester", "working", `#${j.id}`);
     const checksOk = res.ok && (await checks(j));
     j.testsOk = checksOk;
@@ -354,6 +362,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
               "blocked",
               lang === "vi" ? "quét bảo mật vẫn còn lỗi chặn" : "security scan still has blocking findings",
             );
+          wrong(j, `Security scan: ${j.scanText ?? ""}`);
           await implement(j, `Security scan findings to fix:\n${j.scanText ?? ""}`);
           break;
         case "fix-verification":
@@ -366,6 +375,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
                 ? "kiểm tra giao diện/QA vẫn lỗi sau 2 lần sửa"
                 : "UI/QA verification still failing after 2 fixes",
             );
+          wrong(j, `Verification failed: ${j.verifyText ?? ""}`);
           await implement(
             j,
             `Verification failed. Fix the behavior (not the test) and keep the evidence honest:\n${j.verifyText ?? ""}`,
@@ -442,6 +452,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
                 ].join("\n\n");
           if (!j.unpushed) {
             if (asked && action.reason === "review") j.askedFor = asked;
+            if (action.reason !== "conflicts") wrong(j, feedback);
             await implement(j, feedback);
           }
           if (!j.testsOk)
@@ -499,15 +510,9 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
               lang,
             ),
           );
-          d.knowledge?.add({
-            title: j.title,
-            situation: `Ticket #${j.id} (${j.repo}): ${j.title}`,
-            lesson: j.summary ?? "",
-            evidence: j.evidence ?? j.url,
-            tags: [j.repo.split("/").pop() ?? j.repo],
-          });
           state("reviewer", "done", `#${j.id}`);
           endJob(j.id, "done");
+          if (j.trouble?.length) await learn(j, "fixed"); // a smooth job teaches nothing new
           return;
         }
         case "escalate":

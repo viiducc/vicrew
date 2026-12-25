@@ -14,6 +14,7 @@ export const LABELS: Record<ActionKind, Record<Lang, string>> = {
   ignore: { vi: "Bỏ qua", en: "Ignore" },
   post: { vi: "Đăng lên GitHub", en: "Post to GitHub" },
   ask: { vi: "Hỏi bot", en: "Ask the bot" },
+  learn: { vi: "Lưu bài học", en: "Save lesson" },
 };
 
 /** Whether the crew may still fix this PR: its job waits for review and has rounds left. */

@@ -30,6 +30,7 @@ function rig() {
   const cmds: string[][] = [];
   const told: Card[] = [];
   const asked: string[] = [];
+  const learned: string[] = [];
   const runner: Runner = async (cmd) => {
     cmds.push(cmd);
     return cmd[2] === "comment"
@@ -69,6 +70,7 @@ function rig() {
         memory: () => "",
         ticket: async () => undefined,
         overview: async () => "",
+        learn: (_, lesson) => void learned.push(lesson),
       }),
     );
   let d = start();
@@ -94,7 +96,20 @@ function rig() {
   const restart = () => {
     d = start();
   };
-  return { st, store, cards, cmds, told, asked, card, say, bodies, restart, last: () => told.at(-1) };
+  return {
+    st,
+    store,
+    cards,
+    cmds,
+    told,
+    asked,
+    learned,
+    card,
+    say,
+    bodies,
+    restart,
+    last: () => told.at(-1),
+  };
 }
 
 test.each([
@@ -396,4 +411,26 @@ test("after a failed post the message says how to send the old or a new text", a
   await r.say("2 A1 first words");
   expect(r.last()?.text).toContain("2 A1 sends the same text again");
   expect(r.last()?.text).toContain("2 A1 <text>");
+});
+
+test("a lesson is saved by number, as proposed or in the owner's own words", async () => {
+  const r = rig();
+  const propose = (n: number) => {
+    const x = r.cards.create(
+      { repo: "acme/shop-tickets", number: n, isPr: false, text: "card", url: "u", events: [] },
+      ["learn", "ignore"],
+      `lesson ${n}`,
+    );
+    r.cards.sentAs(x.card.id, "zalo", `c${n}`);
+  };
+  propose(1);
+  propose(2);
+  await r.say("1 A1");
+  await r.say(`1 A2 ${"x".repeat(301)}`);
+  expect(r.last()?.text).toContain("300");
+  await r.say("1 A2 my own\nwords");
+  expect(r.learned).toEqual(["lesson 1", "my own words"]);
+  await r.say("1 A2 again");
+  expect(r.learned).toHaveLength(2);
+  expect(r.last()?.text).toContain("Lesson saved");
 });

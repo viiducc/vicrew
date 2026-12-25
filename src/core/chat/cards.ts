@@ -3,7 +3,7 @@ import type { ChannelName } from "../../adapters/notify/types";
 import type { InboxEvent } from "../events/types";
 import type { Store } from "../state";
 
-export type ActionKind = "take" | "fix" | "reply" | "ignore" | "post" | "ask";
+export type ActionKind = "take" | "fix" | "reply" | "ignore" | "post" | "ask" | "learn";
 /** `closed`: another action of the card made it pointless. */
 export type ActionState = "open" | "running" | "done" | "closed";
 export type StoredAction = {
@@ -11,7 +11,7 @@ export type StoredAction = {
   cardId: string;
   kind: ActionKind;
   state: ActionState;
-  /** What the owner typed. Kept when posting fails, so it is not lost. */
+  /** What the owner typed, or the lesson to save. Kept when posting fails, so it is not lost. */
   text?: string;
   result?: string;
   createdAt: number;

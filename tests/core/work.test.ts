@@ -6,6 +6,7 @@ import { GithubPrSource, type PrSource } from "../../src/adapters/vcs/prs";
 import type { AgentState, Visual } from "../../src/adapters/visual/types";
 import { ProfileSchema } from "../../src/core/config";
 import { GuardDenied } from "../../src/core/guard";
+import type { Trouble } from "../../src/core/lessons";
 import { fixRequest, requestFix, requestTake, takeRequests } from "../../src/core/requests";
 import { Store } from "../../src/core/state";
 import { guardedRunner, type PrInfo, runWorkTick, type Worker } from "../../src/core/work";
@@ -93,7 +94,7 @@ function rig(
       { ok: true, summary: "did it", evidence: "ev" }
     ),
   };
-  const knowledge: { notes: unknown[] } = { notes: [] };
+  const learned: { t: Trouble; jobOpen: boolean }[] = [];
   const deps = {
     profile: o.verdictProfile ?? profile,
     store,
@@ -122,14 +123,16 @@ function rig(
       calls.signals++, { tickets: [{ id: o.wake === false ? 1 : Math.random(), updatedAt: "x" }], prs: [] }
     ),
     knowledge: {
-      add: (n: unknown) => (knowledge.notes.push(n), "p"),
       search: () => ["one", "two", "three", "four"].map((lesson) => ({ lesson })),
     },
     memory: () => "- use bun",
+    learn: async (t: Trouble) => {
+      learned.push({ t, jobOpen: Boolean(store.getKv("work:job")) });
+    },
     now: () => Date.UTC(2026, 11, 13),
     log: (m: string) => void logs.push(m),
   };
-  return { deps, store, logs, cmds, cmdsRaw, sent, states, calls, knowledge };
+  return { deps, store, logs, cmds, cmdsRaw, sent, states, calls, learned };
 }
 
 test("idle with no change: no model call, no ticket listing, no messages", async () => {
@@ -242,14 +245,56 @@ test("a review that passed means wait for the owner: no action, no spam", async 
   expect(r.cmds.filter((c) => c.startsWith("gh pr merge"))).toEqual([]);
 });
 
-test("merged: label done, tell the owner, write a lesson, free the slot", async () => {
+test("merged without any trouble: label done, tell the owner, free the slot, propose no lesson", async () => {
   const r = rig({ pr: open({ state: "merged" }), comments: [verdict("APPROVED")] });
   seedJob(r.store);
   await runWorkTick(r.deps);
   expect(r.cmds.join("\n")).toContain("gh issue edit 51 --repo o/tickets --add-label done");
   expect(r.sent.some((s) => s.includes("#51"))).toBe(true);
-  expect(r.knowledge.notes).toHaveLength(1);
+  expect(r.learned).toEqual([]);
   expect(r.store.getKv("work:job")).toBeFalsy();
+});
+
+test("a job that needed a review fix proposes one lesson when merged, after it ended", async () => {
+  const o = { pr: open(), comments: [verdict("BLOCK MERGE: missing validation")] };
+  const r = rig(o);
+  seedJob(r.store);
+  await runWorkTick(r.deps);
+  expect(r.learned).toEqual([]);
+  o.pr = open({ state: "merged" });
+  await runWorkTick(r.deps);
+  expect(r.learned).toHaveLength(1);
+  expect(r.learned[0]).toMatchObject({
+    jobOpen: false,
+    t: { how: "fixed", ticket: { id: "51", title: "ticket 51", url: "u51", repo: "o/web" } },
+  });
+  expect(r.learned[0]?.t.notes.join()).toContain("missing validation");
+});
+
+test("a merge conflict is no lesson", async () => {
+  const o = { pr: open({ mergeable: "CONFLICTING" }) };
+  const r = rig(o);
+  seedJob(r.store);
+  await runWorkTick(r.deps);
+  expect(r.calls.implement).toBe(1);
+  o.pr = open({ state: "merged" });
+  await runWorkTick(r.deps);
+  expect(r.learned).toEqual([]);
+});
+
+test("a job given up proposes one lesson with its last three reasons, and a failure there changes nothing", async () => {
+  const r = rig({ items: [item(51)], scan: "fail" });
+  await runWorkTick(r.deps);
+  expect(r.learned).toHaveLength(1);
+  expect(r.learned[0]).toMatchObject({ jobOpen: false, t: { how: "gave up" } });
+  expect(r.learned[0]?.t.notes.length).toBeLessThanOrEqual(3);
+  expect(r.learned[0]?.t.notes.join()).toContain("1 high finding");
+  const s = rig({ items: [item(51)], scan: "fail" });
+  s.deps.learn = async () => {
+    throw new Error("model down");
+  };
+  await expect(runWorkTick(s.deps)).resolves.toBeUndefined();
+  expect(s.logs.join()).toContain("model down");
 });
 
 test("needs-human: tell the owner once, drop the job, and do not re-pick that ticket", async () => {

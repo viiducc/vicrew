@@ -1,4 +1,5 @@
-import { type Added, MAX_ENTRY, MAX_MEMORY, type Memory } from "../memory";
+import type { Lang } from "../format";
+import { MAX_ENTRY, MAX_MEMORY, type Memory, type Refusal } from "../memory";
 import type { ChatDeps } from "./actions";
 
 type Command = { do: "add"; text: string } | { do: "remove"; id: string } | { do: "list" };
@@ -13,6 +14,25 @@ export function parseMemory(raw: string): Command | undefined {
   return /^(?:bộ nhớ|bo nho|memory)$/iu.test(text) ? { do: "list" } : undefined;
 }
 
+/** Why a text cannot be kept, for the owner. */
+export function explain(why: Exclude<Refusal, "full">, lang: Lang): string {
+  const vi = lang === "vi";
+  switch (why) {
+    case "secret":
+      return vi
+        ? "⛔ Chưa lưu: nội dung giống mật khẩu hoặc token. Hãy xóa tin đó đi."
+        : "⛔ Not stored: this looks like a password or token. Please delete that message.";
+    case "same":
+      return vi ? "Đã có sẵn trong bộ nhớ." : "This is remembered already.";
+    case "long":
+      return vi
+        ? `⛔ Chưa lưu: mỗi điều tối đa ${MAX_ENTRY} ký tự.`
+        : `⛔ Not stored: at most ${MAX_ENTRY} characters each.`;
+    case "empty":
+      return vi ? "⛔ Chưa lưu: nội dung đang trống." : "⛔ Not stored: there is no text.";
+  }
+}
+
 const SHOWN = 90; // enough to recognise an entry when the list says what could go
 
 /** Lets the owner say what to remember. Read before anything else, so a command is never posted as a reply. */
@@ -23,30 +43,17 @@ export function withMemory(d: ChatDeps, memory: Memory): ChatDeps {
       .list()
       .map((e) => `${e.id} · ${e.text.length > max ? `${e.text.slice(0, max - 1)}…` : e.text}`)
       .join("\n");
-  const refused = (why: (Added & { ok: false })["why"]): string => {
-    switch (why) {
-      case "secret":
-        return vi
-          ? "⛔ Chưa lưu: nội dung giống mật khẩu hoặc token. Hãy xóa tin đó đi."
-          : "⛔ Not stored: this looks like a password or token. Please delete that message.";
-      case "same":
-        return vi ? "Đã có sẵn trong bộ nhớ." : "This is remembered already.";
-      case "full":
-        return vi
-          ? `⛔ Chưa lưu: bộ nhớ đã đầy (${memory.size()}/${MAX_MEMORY}). Hãy bỏ bớt, ví dụ: quên ${memory.list()[0]?.id ?? "M1"}\n\n${list(SHOWN)}`
-          : `⛔ Not stored: the memory is full (${memory.size()}/${MAX_MEMORY}). Remove something, such as: forget ${memory.list()[0]?.id ?? "M1"}\n\n${list(SHOWN)}`;
-      case "long":
-        return vi
-          ? `⛔ Chưa lưu: mỗi điều tối đa ${MAX_ENTRY} ký tự.`
-          : `⛔ Not stored: at most ${MAX_ENTRY} characters each.`;
-      case "empty":
-        return vi ? "⛔ Chưa lưu: nội dung đang trống." : "⛔ Not stored: there is no text.";
-    }
+  const full = () => {
+    const used = `(${memory.size()}/${MAX_MEMORY})`;
+    const first = memory.list()[0]?.id ?? "M1";
+    return vi
+      ? `⛔ Chưa lưu: bộ nhớ đã đầy ${used}. Hãy bỏ bớt, ví dụ: quên ${first}\n\n${list(SHOWN)}`
+      : `⛔ Not stored: the memory is full ${used}. Remove something, such as: forget ${first}\n\n${list(SHOWN)}`;
   };
   const run = (c: Command): string => {
     if (c.do === "add") {
       const r = memory.add(c.text);
-      if (!r.ok) return refused(r.why);
+      if (!r.ok) return r.why === "full" ? full() : explain(r.why, d.lang);
       return `🧠 ${vi ? "Đã nhớ" : "Remembered"} ${r.entry.id} · ${r.entry.text}\n${vi ? "Bỏ đi thì gửi" : "To remove it, send"}: ${vi ? "quên" : "forget"} ${r.entry.id}`;
     }
     if (c.do === "remove") {

@@ -16,7 +16,9 @@ const SECRETS = [
 ];
 
 /** One line of plain words, or why it cannot be kept. */
-export function checkEntry(raw: string): { ok: true; text: string } | { ok: false; why: Refusal } {
+export function checkEntry(
+  raw: string,
+): { ok: true; text: string } | { ok: false; why: "empty" | "secret" | "long" } {
   const text = raw
     .normalize("NFC")
     .replace(/[\n\r\t]/g, " ")
