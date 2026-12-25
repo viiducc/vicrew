@@ -50,6 +50,8 @@ function rig(
     tickets?: Record<number, Item & { body: string; open: boolean }>;
     ticketsDown?: boolean;
     verdictProfile?: typeof profile;
+    summary?: string;
+    memory?: string;
   } = {},
 ) {
   const store = new Store(":memory:");
@@ -91,7 +93,7 @@ function rig(
       calls.notes.push(j.notes),
       calls.memory.push(j.memory),
       calls.feedback.push(j.feedback),
-      { ok: true, summary: "did it", evidence: "ev" }
+      { ok: true, summary: o.summary ?? "did it", evidence: "ev" }
     ),
   };
   const learned: { t: Trouble; jobOpen: boolean }[] = [];
@@ -125,7 +127,7 @@ function rig(
     knowledge: {
       search: () => ["one", "two", "three", "four"].map((lesson) => ({ lesson })),
     },
-    memory: () => "- use bun",
+    memory: () => o.memory ?? "- use bun",
     learn: async (t: Trouble) => {
       learned.push({ t, jobOpen: Boolean(store.getKv("work:job")) });
     },
@@ -167,6 +169,20 @@ test("the worker gets the owner's memory and at most three lessons", async () =>
   await runWorkTick(r.deps);
   expect(r.calls.notes[0]).toEqual(["one", "two", "three"]);
   expect(r.calls.memory[0]).toBe("- use bun");
+});
+
+test("what the owner told vicrew to remember is not posted in the MR, even when the worker quotes it", async () => {
+  const r = rig({
+    items: [item(51)],
+    memory: "- customer A owes 5 million",
+    summary: "Fixed the total.\nAs told: Customer A  owes 5 million.",
+  });
+  await runWorkTick(r.deps);
+  const create = r.cmdsRaw.find((c) => c[0] === "gh" && c[2] === "create") ?? [];
+  const body = create[create.indexOf("--body") + 1] ?? "";
+  expect(body).toContain("Fixed the total.");
+  expect(body).not.toMatch(/owes/i);
+  expect(r.store.getKv("work:job") ?? "").not.toMatch(/owes/i);
 });
 
 test("nothing the tick runs is ever a merge or a push to a protected branch", async () => {

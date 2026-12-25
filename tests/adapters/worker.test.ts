@@ -100,5 +100,6 @@ test("what the owner told vicrew to remember comes apart from the ticket's text"
   });
   expect(p).toContain("What the project owner told you to remember (follow it):\n- never use mocks");
   expect(p.indexOf("never use mocks")).toBeLessThan(p.indexOf("--- ticket"));
+  expect(p).toContain("That part is private: never quote or mention it in code, commits or your summary.");
   expect(buildPrompt({ id: "1", title: "t", url: "u", notes: [], memory: "" })).not.toContain("told you");
 });

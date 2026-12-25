@@ -49,7 +49,14 @@ export function buildPrompt(
     `You are a developer on an automated crew. Work on ticket #${j.id}: ${j.title}`,
     `Ticket: ${j.url}`,
     "Implement it in this git worktree, add or update tests, and commit your work with a clear message.",
-    ...(j.memory ? ["", "What the project owner told you to remember (follow it):", j.memory] : []),
+    ...(j.memory
+      ? [
+          "",
+          "What the project owner told you to remember (follow it):",
+          j.memory,
+          "That part is private: never quote or mention it in code, commits or your summary.",
+        ]
+      : []),
     ...(j.body
       ? [
           "",

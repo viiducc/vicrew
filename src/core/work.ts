@@ -18,6 +18,7 @@ import { checkCommand, GuardDenied, type GuardOpts, recordDenied, redactUrls, to
 import { LESSONS_USED } from "./knowledge";
 import type { Trouble } from "./lessons";
 import { type Action, decide } from "./loop";
+import { hideMemory } from "./memory";
 import { pickNextItems } from "./report";
 import { dropFix, dropTake, fixRequest, requestFix, takeRequests } from "./requests";
 import type { Store } from "./state";
@@ -234,7 +235,8 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
       ...(feedback ? { feedback } : {}),
       ...(w.playbook ? { playbook: w.playbook } : {}),
     });
-    j.summary = res.summary;
+    // it goes into the MR, which others can read
+    j.summary = hideMemory(res.summary, memory ?? "");
     state("tester", "working", `#${j.id}`);
     const checksOk = res.ok && (await checks(j));
     j.testsOk = checksOk;

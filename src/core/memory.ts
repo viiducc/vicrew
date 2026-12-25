@@ -120,3 +120,25 @@ export class Memory {
 }
 
 const sizeOf = (lines: Line[]): number => lines.map((l) => l.raw).join("\n").length;
+
+/** The text without what it quotes from the memory. Other words for the same thing are not found. */
+export function hideMemory(text: string, memory: string): string {
+  const quotes = memory
+    .split(/\r?\n/)
+    .filter((l) => !/^\s*#/.test(l)) // a heading of a file edited by hand
+    .map((l) =>
+      l
+        .normalize("NFC")
+        .replace(/^\s*[-*]\s+/, "")
+        .replace(/[\s.!?]+$/, "")
+        .trim(),
+    )
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  let out = text.normalize("NFC");
+  for (const q of quotes) {
+    const words = q.split(/\s+/).map((w) => w.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&"));
+    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${words.join("\\s+")}(?![\\p{L}\\p{N}])`, "giu"), "[…]");
+  }
+  return out;
+}

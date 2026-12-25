@@ -2,7 +2,7 @@ import { beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MAX_MEMORY, Memory } from "../../src/core/memory";
+import { hideMemory, MAX_MEMORY, Memory } from "../../src/core/memory";
 
 let dir = "";
 let m: Memory;
@@ -84,4 +84,13 @@ test("a file made too long by hand is cut for prompts, never on disk", () => {
   expect(m.size()).toBeGreaterThan(MAX_MEMORY);
   expect(m.remove("M1")).toBeDefined(); // it can still be made smaller
   expect(m.list()).toHaveLength(999);
+});
+
+test("hideMemory takes out what was quoted and leaves the rest", () => {
+  const memory = "# Rules\n- khách A nợ 5 triệu (gấp)\n- use bun\nwritten by hand";
+  expect(hideMemory("Đã sửa. Khách A nợ\n5 triệu (gấp)!", memory)).toBe("Đã sửa. […]!");
+  expect(hideMemory("Khách A nợ 5 triệu (gấp)".normalize("NFD"), memory)).toBe("[…]");
+  expect(hideMemory("It was Written by hand.", memory)).toBe("It was […].");
+  expect(hideMemory("Follows the # Rules; reuse bundles", memory)).toBe("Follows the # Rules; reuse bundles");
+  expect(hideMemory("nothing private", "")).toBe("nothing private");
 });

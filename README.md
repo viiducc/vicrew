@@ -65,7 +65,7 @@ Run one tick by hand with `vicrew work`. The three best matching lessons and eve
 | `forget M1` (or `quên M1`) | removed |
 | `memory` (or `bộ nhớ`) | shows all of it |
 
-It is used in every answer and every ticket, so it is short: 2,200 characters in all, 300 each. When it is full, you choose what goes. It is a plain file, `~/.vicrew/<profile>/MEMORY.md`, which you may edit. Only you write it: comments and tickets never do. Texts that look like a token are refused. These commands work at any time, also while a reply is awaited, and use no model.
+It is used in every answer and every ticket, so it is short: 2,200 characters in all, 300 each. When it is full, you choose what goes. It is a plain file, `~/.vicrew/<profile>/MEMORY.md`, which you may edit. Only you write it: comments and tickets never do. Texts that look like a token are refused. The worker is told to keep it private, and what it quotes word for word is taken out of the MR text; still, do not store secrets there. These commands work at any time, also while a reply is awaited, and use no model.
 
 **Lessons** come from work that went wrong. After a ticket that was given up, or that needed a fix after a review or check, the bot drafts one rule and asks you: keep it, keep it in your own words, or ignore it. Nothing is stored without your answer. Kept ones land in `~/.vicrew/<profile>/knowledge/` as markdown (Situation, Lesson, Evidence) with a rebuildable SQLite FTS5 index. Delete a file to drop a lesson; the index follows at the next start. Both stay on your machine, but go to Claude as part of prompts. **Upgrade note:** earlier versions stored a summary of every finished ticket without asking. Those files are still used: delete the ones you do not want.
 
