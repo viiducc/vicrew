@@ -1,5 +1,6 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Knowledge } from "../../src/core/knowledge";
@@ -72,4 +73,55 @@ test("reindex rebuilds the index from the markdown files (the files are the sour
   again.reindex();
   expect(again.search("survives")[0]?.title).toBe("Durable");
   expect(readdirSync(dir).filter((f) => f.endsWith(".md"))).toHaveLength(1);
+});
+
+test("search gives the whole lesson, up to 600 characters", () => {
+  const k = mk();
+  const lesson = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
+  const note = { situation: "s", evidence: "e", tags: [] };
+  k.add({ ...note, title: "Whole", lesson });
+  k.add({ ...note, title: "Endless", lesson: "z".repeat(900) });
+  expect(k.search("word39")[0]?.lesson).toBe(lesson);
+  expect(k.search("endless")[0]?.lesson).toHaveLength(600);
+});
+
+test("reindex forgets deleted files, for every open knowledge base", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vicrew-k-"));
+  const k = new Knowledge(dir);
+  const other = new Knowledge(dir);
+  const p = k.add({ title: "Gone", situation: "s", lesson: "l", evidence: "e", tags: [] });
+  k.add({ title: "Stays", situation: "s", lesson: "l", evidence: "e", tags: [] });
+  rmSync(p);
+  k.reindex();
+  expect(other.search("gone")).toEqual([]);
+  expect(other.search("stays")).toHaveLength(1);
+});
+
+test("reindex reads files with Windows line ends and passes over what is no file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vicrew-k-"));
+  mkdirSync(join(dir, "folder.md"));
+  writeFileSync(
+    join(dir, "a.md"),
+    "---\r\ntitle: Totals\r\ntags: [x]\r\naccepted: true\r\n---\r\n\r\n## Situation\r\ns\r\n\r\n## Lesson\r\nsum on the server\r\n\r\n## Evidence\r\ne\r\n",
+  );
+  const k = new Knowledge(dir);
+  k.reindex();
+  expect(k.search("totals")).toMatchObject([{ title: "Totals", lesson: "sum on the server" }]);
+});
+
+test("only lessons the owner accepted are used, not the summaries earlier versions stored without asking", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vicrew-k-"));
+  const note = (title: string, front: string, lesson: string) =>
+    `---\ntitle: ${title}\n${front}tags: []\n---\n\n## Situation\ns\n\n## Lesson\n${lesson}\n\n## Evidence\ne\n`;
+  writeFileSync(join(dir, "old.md"), note("Old", "", "totals\naccepted: true"));
+  writeFileSync(join(dir, "mine.md"), note("Mine", "accepted: true\n", "totals"));
+  // the index an earlier version left behind
+  const db = new Database(join(dir, ".index.sqlite"));
+  db.run("CREATE VIRTUAL TABLE notes USING fts5(title, situation, lesson, evidence, tags, path UNINDEXED)");
+  db.run("INSERT INTO notes VALUES ('Old', 's', 'totals', 'e', '', 'old.md')");
+  db.close();
+  const k = new Knowledge(dir);
+  expect(k.search("totals")).toEqual([]);
+  k.reindex();
+  expect(k.search("totals").map((h) => h.title)).toEqual(["Mine"]);
 });

@@ -29,6 +29,8 @@ export type ChatDeps = {
     card: StoredCard;
     replyTo?: string;
   }) => Promise<boolean>;
+  /** Keeps a lesson the owner accepted. */
+  learn?: (card: StoredCard, lesson: string) => void;
   /** Handles what the owner writes. */
   text?: (i: Extract<ChatInput, { kind: "text" }> & { channel: ChannelName }) => Promise<void>;
 };
@@ -232,6 +234,11 @@ async function perform(
 ): Promise<Outcome> {
   const vi = d.lang === "vi";
   if (a.kind === "ignore") return { state: "done", result: vi ? "Đã bỏ qua" : "Ignored" };
+  if (a.kind === "learn") {
+    if (!d.learn || !a.text) return { state: "closed" };
+    d.learn(card, a.text);
+    return { state: "done", result: vi ? "🧠 Đã lưu bài học" : "🧠 Lesson saved" };
+  }
   if (a.kind === "ask") {
     const q = { channel: from.channel, text: a.text ?? "", card, replyTo: from.messageRef };
     if (!(await d.answer?.(q))) return { state: "open" };
@@ -309,8 +316,8 @@ export async function runAction(
     out = { state: "open", result: vi ? "⚠️ Có lỗi, hãy thử lại" : "⚠️ Something failed, please try again" };
   }
   d.cards.finish(before.id, out.state, out.result);
-  // ignoring ends the card; posting and asking are two answers to one question
-  const ends = before.kind === "ignore" || before.kind === "post" || before.kind === "ask";
+  // ignoring ends the card, and so does an answer to its question
+  const ends = ["ignore", "post", "ask", "learn"].includes(before.kind);
   if (out.state === "done" && ends)
     for (const other of d.cards.actions(card.id))
       if (other.state === "open") d.cards.finish(other.id, "closed", other.result);

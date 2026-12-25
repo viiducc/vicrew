@@ -63,6 +63,7 @@ function rig() {
   const updates: Card[] = [];
   const said: string[] = [];
   const logs: string[] = [];
+  const learned: [number, string][] = [];
   const runner: Runner = async (cmd) => {
     cmds.push(cmd);
     if (cmd[1] === "api") return { code: st.lookup, stdout: st.found, stderr: "" };
@@ -88,6 +89,7 @@ function rig() {
     runner,
     now: () => st.now,
     log: (m) => void logs.push(m),
+    learn: (card, lesson) => void learned.push([card.number, lesson]),
   };
   const make = (
     kinds: ActionKind[],
@@ -116,7 +118,7 @@ function rig() {
     });
   const posts = () => cmds.filter((c) => c[2] === "comment");
   const last = () => [updates.at(-1)?.text, updates.at(-1)?.foot].join("\n\n");
-  return { d, st, store, cards, cmds, posts, updates, last, said, logs, make, act };
+  return { d, st, store, cards, cmds, posts, updates, last, said, logs, learned, make, act };
 }
 
 test("a reply is posted as written, once, and the card says so", async () => {
@@ -454,4 +456,28 @@ test("when the first try had arrived, a new wording is not called posted", async
   await r.act(a("reply"), "new words");
   expect(r.posts()).toHaveLength(1);
   expect(r.last()).toContain("the new one was not posted");
+});
+
+test("a lesson is stored once, only when saved, also for a repo that is read only", async () => {
+  const r = rig();
+  r.st.profile = () => profileWith({ access: { "acme/shop-tickets": "read" }, work: { enabled: false } });
+  const make = () => {
+    const { actions } = r.cards.create(
+      { repo: "acme/shop-tickets", number: 51, isPr: false, text: "card", url: "u", events: [] },
+      ["learn", "ignore"],
+      "sum on the server",
+    );
+    return actions as [StoredAction, StoredAction];
+  };
+  const [save, ignore] = make();
+  await r.act(save);
+  await r.act(save);
+  await r.act(ignore);
+  expect(r.learned).toEqual([[51, "sum on the server"]]);
+  expect(r.last()).toContain("Lesson saved");
+  const [other, no] = make();
+  await r.act(no);
+  await r.act(other);
+  expect(r.learned).toHaveLength(1);
+  expect(r.cmds).toEqual([]);
 });

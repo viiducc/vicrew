@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DiscordRest } from "../adapters/notify/discord/rest";
 import type { Notifier } from "../adapters/notify/types";
@@ -9,6 +9,8 @@ import { DERIVED_NOTE } from "./access-command";
 import { CHANNEL_SECRETS, eventRepos, loadProfile, loadSecrets, type Profile } from "./config";
 import { type GenerateDeps, generateReport } from "./generate";
 import { checkCommand, redactUrls, tokenize } from "./guard";
+import { isAccepted } from "./knowledge";
+import { MAX_MEMORY, Memory } from "./memory";
 import { Store } from "./state";
 import { plain } from "./style";
 import { workGuardOpts } from "./work";
@@ -72,6 +74,20 @@ export async function runDoctor(d: DoctorDeps): Promise<{ ok: boolean; lines: st
     lines.push(renderAccess(table));
     if (!profile.access) lines.push(DERIVED_NOTE);
     if (profile.events.enabled) lines.push(`events: ${eventRepos(profile).join(", ")}`);
+    const { reminders } = profile;
+    if (reminders.enabled)
+      lines.push(`reminders: ${(reminders.repos ?? profile.vcs.repos).join(", ")} at ${reminders.time}`);
+    const used = new Memory(d.dir).size();
+    const notes = join(d.dir, "knowledge");
+    const files = existsSync(notes)
+      ? readdirSync(notes, { withFileTypes: true }).filter((f) => f.isFile() && f.name.endsWith(".md"))
+      : [];
+    const n = files.filter((f) => isAccepted(readFileSync(join(notes, f.name), "utf8"))).length;
+    const old = files.length - n;
+    const unused = old ? ` (${old} file${old === 1 ? "" : "s"} not used: no \`accepted: true\`)` : "";
+    lines.push(`memory: ${used}/${MAX_MEMORY} characters, ${n} lesson${n === 1 ? "" : "s"}${unused}`);
+    if (used > MAX_MEMORY)
+      fail(`MEMORY.md is too long: only its first ${MAX_MEMORY} characters are used — remove some lines`);
     const w = profile.work;
     const ownVerdicts =
       profile.reviewer.enabled && (w.review.marker ?? profile.reviewer.marker) === profile.reviewer.marker;

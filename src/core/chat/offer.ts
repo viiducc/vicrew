@@ -14,6 +14,12 @@ export const LABELS: Record<ActionKind, Record<Lang, string>> = {
   ignore: { vi: "Bỏ qua", en: "Ignore" },
   post: { vi: "Đăng lên GitHub", en: "Post to GitHub" },
   ask: { vi: "Hỏi bot", en: "Ask the bot" },
+  learn: { vi: "Lưu bài học", en: "Save lesson" },
+};
+
+const WORDS: Partial<Record<ActionKind, { words: "needed" | "optional" }>> = {
+  reply: { words: "needed" },
+  learn: { words: "optional" },
 };
 
 /** Whether the crew may still fix this PR: its job waits for review and has rounds left. */
@@ -63,7 +69,7 @@ export function renderCard(card: StoredCard, actions: StoredAction[], lang: Lang
     ...(card.url ? { url: card.url } : {}),
     ...(card.code && picks ? { code: card.code } : {}),
     buttons: actions
-      .map((a, i) => ({ id: a.id, label: LABELS[a.kind][lang], n: i + 1, state: a.state }))
+      .map((a, i) => ({ id: a.id, label: LABELS[a.kind][lang], n: i + 1, state: a.state, ...WORDS[a.kind] }))
       .filter((b) => b.state === "open")
       .map(({ state: _, ...b }) => b),
   };

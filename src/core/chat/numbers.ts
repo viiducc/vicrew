@@ -1,19 +1,18 @@
 import type { ChannelName, ChatInput } from "../../adapters/notify/types";
 import { shortRepo } from "../format";
+import { checkEntry } from "../memory";
 import { type ChatDeps, runAction } from "./actions";
+import { type Awaited, awaitedAt, setAwaited } from "./awaiting";
 import type { StoredCard } from "./cards";
 import { renderCard } from "./offer";
+import { explain, isMemoryLike } from "./remember";
 
 const MINUTE = 60_000;
-const REPLY_MS = 10 * MINUTE;
-const LATE_MS = 60 * MINUTE; // after the wait: probably still meant as the reply, so it is asked
 const RECENT_MS = 30 * MINUTE;
 const WEEK_MS = 7 * 24 * 60 * MINUTE;
 const MAX_LISTED = 5;
 
 type TextInput = Extract<ChatInput, { kind: "text" }> & { channel: ChannelName };
-/** The reply whose text is awaited; `from` is when the owner asked for it. */
-type Awaited = { actionId: string; cardId: string; from: number };
 
 /** `1`, `1 A7` or `2 A7 some text`. Undefined for anything else, such as a sentence that starts with a number. */
 export function parseNumber(text: string): { n: number; code?: string; rest?: string } | undefined {
@@ -54,12 +53,9 @@ export function withNumbers(d: ChatDeps): ChatDeps {
         ...(reply === undefined ? {} : { text: reply }),
       });
 
-    const key = `chat:awaiting:${i.channel}`;
-    const stored = JSON.parse(d.store.getKv(key) || "null") as Awaited | null;
-    const passed = stored ? at - stored.from : 0;
-    const awaited = stored && passed >= 0 && passed <= REPLY_MS + LATE_MS ? stored : undefined;
-    const inTime = awaited !== undefined && passed <= REPLY_MS;
-    const stopWaiting = () => d.store.setKv(key, "");
+    const awaited = awaitedAt(d.store, i.channel, at);
+    const inTime = awaited?.inTime === true;
+    const stopWaiting = () => setAwaited(d.store, i.channel);
 
     /** Shows the text with the choice to post it or to ask the bot, like an answer to that card. */
     const offer = async (cardId: string, reply: string) => {
@@ -72,10 +68,18 @@ export function withNumbers(d: ChatDeps): ChatDeps {
       const to = card ? where(card) : "GitHub";
       const n = d.cards.actions(a.cardId).findIndex((x) => x.id === a.actionId) + 1;
       const exact = `${n} ${card?.code} ${words}`;
+      // what was meant for the memory may be private: no hint that would post it
+      const hint = isMemoryLike(words)
+        ? vi
+          ? "Muốn bot nhớ, gửi: nhớ: <nội dung>. Muốn xem hoặc bỏ, gửi: bộ nhớ, quên M1"
+          : "To have something remembered, send: remember: <text>. To see or remove it, send: memory, forget M1"
+        : vi
+          ? `Nếu muốn đăng đúng dòng vừa rồi, gửi: ${exact}`
+          : `To post exactly what you just sent, send: ${exact}`;
       return say(
         vi
-          ? `Chưa đăng gì, vì đang chờ nội dung trả lời cho ${to}. Gửi nội dung, hoặc gửi 0 để hủy rồi chọn lại.\nNếu muốn đăng đúng dòng vừa rồi, gửi: ${exact}`
-          : `Nothing was posted: your reply to ${to} is awaited. Send the text, or send 0 to cancel and then pick again.\nTo post exactly what you just sent, send: ${exact}`,
+          ? `Chưa đăng gì, vì đang chờ nội dung trả lời cho ${to}. Gửi nội dung, hoặc gửi 0 để hủy rồi chọn lại.\n${hint}`
+          : `Nothing was posted: your reply to ${to} is awaited. Send the text, or send 0 to cancel and then pick again.\n${hint}`,
       );
     };
 
@@ -87,6 +91,18 @@ export function withNumbers(d: ChatDeps): ChatDeps {
         const none = vi ? `Tin ${card.code} không có số ${n}` : `${card.code} has no number ${n}`;
         return channel.sendCard({ ...shown, text: `${none} · ${where(card)}` }).then(() => {});
       }
+      if (a.kind === "learn" && reply !== undefined && a.state === "open") {
+        const checked = checkEntry(reply);
+        if (checked.ok) return run(a.id, checked.text);
+        return say(explain(checked.why, d.lang));
+      }
+      if (a.kind === "learn" && reply !== undefined)
+        return say(
+          vi
+            ? "⚠️ Chưa lưu lời mới: bài học này đã xử lý rồi. Muốn bot nhớ thêm, gửi: nhớ: <nội dung>"
+            : "⚠️ Your words were not saved: this lesson was already handled. To have them remembered, send: remember: <text>",
+        );
+      if (a.kind === "learn") return run(a.id);
       if (a.kind !== "reply") {
         if (reply === undefined) return run(a.id);
         return say(
@@ -98,7 +114,7 @@ export function withNumbers(d: ChatDeps): ChatDeps {
       if (reply !== undefined && a.state !== "open") return offer(card.id, reply);
       // a text kept from a failed try goes out again; one that is not open says what became of it
       if (reply !== undefined || a.state !== "open" || a.text) return run(a.id, reply);
-      d.store.setKv(key, JSON.stringify({ actionId: a.id, cardId: card.id, from: at } satisfies Awaited));
+      setAwaited(d.store, i.channel, { actionId: a.id, cardId: card.id, from: at });
       return say(
         vi
           ? `✍️ Gửi nội dung trả lời cho ${where(card)} trong 10 phút. Gửi 0 để hủy.`
@@ -126,7 +142,7 @@ export function withNumbers(d: ChatDeps): ChatDeps {
       if (inTime) return say(vi ? "Đã hủy, chưa đăng gì." : "Cancelled, nothing was posted.");
       return say(vi ? "Không có gì để hủy." : "Nothing to cancel.");
     }
-    if (inTime && (p || isPickLike(words))) return hold(awaited);
+    if (inTime && (p || isPickLike(words) || isMemoryLike(words))) return hold(awaited);
     if (p) {
       const recent = d.cards.openSince(i.channel, at - RECENT_MS, at);
       const [only, ...others] = recent;

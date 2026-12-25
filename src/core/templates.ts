@@ -1,3 +1,4 @@
+import type { OpenPr, Urgent } from "../adapters/reminders/github";
 import type { Summary } from "../adapters/summary/claude";
 import type { InboxEvent } from "./events/types";
 import { bullet, capList, cleanTitle, type Lang, shortRepo, truncate } from "./format";
@@ -13,6 +14,67 @@ const blocks = (...bs: string[][]): string =>
     .map((b) => b.join("\n"))
     .join("\n\n");
 const ref = (repo: string, n: number) => `${shortRepo(repo)} #${n}`;
+
+const MAX_STUCK = 8;
+
+/** How long ago, in hours up to two days. */
+function since(iso: string, now: number, lang: Lang): string {
+  const hours = Math.floor((now - Date.parse(iso)) / 3600_000);
+  return hours < 48
+    ? `${hours} ${L(lang, "giờ", "hours")}`
+    : `${Math.floor(hours / 24)} ${L(lang, "ngày", "days")}`;
+}
+
+/** Urgent tickets nobody has and PRs that stand still, the oldest first, and which of them the text names. */
+export function renderStuck(
+  s: { prs: OpenPr[]; tickets: Urgent[]; repo: string; now: number },
+  lang: Lang,
+): { text: string; prs: OpenPr[]; tickets: Urgent[] } {
+  const section = (
+    head: string,
+    rows: { repo: string; number: number; title: string; at: string }[],
+    max: number,
+  ) => {
+    if (!rows.length) return [];
+    const { shown, more } = capList(rows, max);
+    return [
+      bold(`${head} (${rows.length})`),
+      ...shown.map((r) =>
+        bullet(`${ref(r.repo, r.number)} ${cleanTitle(r.title, 60)} · ${since(r.at, s.now, lang)}`),
+      ),
+      ...(more ? [` ${L(lang, `…và ${more} mục nữa`, `…and ${more} more`)}`] : []),
+    ];
+  };
+  const tickets = [...s.tickets].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const prs = [...s.prs].sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt));
+  const forTickets = Math.max(MAX_STUCK / 2, MAX_STUCK - s.prs.length);
+  const forPrs = MAX_STUCK - Math.min(forTickets, s.tickets.length);
+  const text = blocks(
+    [`⏰ ${bold(L(lang, "Đang chờ xử lý", "Waiting for someone"))}`],
+    section(
+      L(lang, "Ticket gấp chưa ai nhận", "Urgent tickets nobody has"),
+      tickets.map((t) => ({ ...t, repo: s.repo, at: t.createdAt })),
+      forTickets,
+    ),
+    section(
+      L(lang, "PR đứng yên", "PRs standing still"),
+      prs.map((p) => ({ ...p, at: p.updatedAt })),
+      forPrs,
+    ),
+  );
+  return { text, prs: prs.slice(0, forPrs), tickets: tickets.slice(0, forTickets) };
+}
+
+export function renderFailingChecks(prs: OpenPr[], lang: Lang): string {
+  return blocks(
+    [`❌ ${styled("bad", L(lang, "Kiểm tra tự động bị lỗi", "Checks failed"))}`],
+    ...prs.map((p) => [
+      `${ref(p.repo, p.number)} ${cleanTitle(p.title, 80)}`,
+      `${truncate(p.failing.join(", "), 120)} (commit ${p.head.slice(0, 7)})`,
+      p.url,
+    ]),
+  );
+}
 
 export function renderMrOpened(
   m: {

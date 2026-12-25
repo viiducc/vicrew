@@ -6,6 +6,7 @@ import { GithubPrSource, type PrSource } from "../../src/adapters/vcs/prs";
 import type { AgentState, Visual } from "../../src/adapters/visual/types";
 import { ProfileSchema } from "../../src/core/config";
 import { GuardDenied } from "../../src/core/guard";
+import type { Trouble } from "../../src/core/lessons";
 import { fixRequest, requestFix, requestTake, takeRequests } from "../../src/core/requests";
 import { Store } from "../../src/core/state";
 import { guardedRunner, type PrInfo, runWorkTick, type Worker } from "../../src/core/work";
@@ -49,6 +50,9 @@ function rig(
     tickets?: Record<number, Item & { body: string; open: boolean }>;
     ticketsDown?: boolean;
     verdictProfile?: typeof profile;
+    summary?: string;
+    memory?: string;
+    log?: { messages?: string; changes?: string; fails?: boolean };
   } = {},
 ) {
   const store = new Store(":memory:");
@@ -62,6 +66,8 @@ function rig(
     implement: 0,
     feedback: [] as (string | undefined)[],
     bodies: [] as (string | undefined)[],
+    notes: [] as string[][],
+    memory: [] as (string | undefined)[],
     signals: 0,
   };
   const runner: Runner = async (cmd) => {
@@ -74,6 +80,12 @@ function rig(
       return { code: 1, stdout: "", stderr: o.pushError };
     if (o.prCreateError && cmd[0] === "gh" && cmd[2] === "create")
       return { code: 1, stdout: "", stderr: o.prCreateError };
+    if (cmd[0] === "git" && cmd[1] === "log")
+      return {
+        code: o.log?.fails ? 128 : 0,
+        stdout: (cmd.includes("-p") ? o.log?.changes : o.log?.messages) ?? "",
+        stderr: o.log?.fails ? "fatal: bad revision" : "",
+      };
     const isCheck = cmd[0] === "bun" && cmd[1] === "test";
     if (cmd[0] === "bunx")
       return { code: o.verifyFail ? 1 : 0, stdout: "", stderr: o.verifyFail ? "cart total mismatch" : "" };
@@ -85,11 +97,13 @@ function rig(
     implement: async (j) => (
       calls.implement++,
       calls.bodies.push(j.body),
+      calls.notes.push(j.notes),
+      calls.memory.push(j.memory),
       calls.feedback.push(j.feedback),
-      { ok: true, summary: "did it", evidence: "ev" }
+      { ok: true, summary: o.summary ?? "did it" }
     ),
   };
-  const knowledge: { notes: unknown[] } = { notes: [] };
+  const learned: { t: Trouble; jobOpen: boolean }[] = [];
   const deps = {
     profile: o.verdictProfile ?? profile,
     store,
@@ -117,11 +131,17 @@ function rig(
     signals: async () => (
       calls.signals++, { tickets: [{ id: o.wake === false ? 1 : Math.random(), updatedAt: "x" }], prs: [] }
     ),
-    knowledge: { add: (n: unknown) => (knowledge.notes.push(n), "p") },
+    knowledge: {
+      search: () => ["one", "two", "three", "four"].map((lesson) => ({ lesson })),
+    },
+    memory: () => o.memory ?? "- use bun",
+    learn: async (t: Trouble) => {
+      learned.push({ t, jobOpen: Boolean(store.getKv("work:job")) });
+    },
     now: () => Date.UTC(2026, 11, 13),
     log: (m: string) => void logs.push(m),
   };
-  return { deps, store, logs, cmds, cmdsRaw, sent, states, calls, knowledge };
+  return { deps, store, logs, cmds, cmdsRaw, sent, states, calls, learned };
 }
 
 test("idle with no change: no model call, no ticket listing, no messages", async () => {
@@ -149,6 +169,53 @@ test("new ticket: claim, branch from the integration branch, implement, run chec
   expect(r.sent.some((s) => s.includes("MR"))).toBe(true);
   expect(r.sent.some((s) => s.includes("#51"))).toBe(true);
   expect(r.states).toContain("coder:working");
+});
+
+test("the worker gets the owner's memory and at most three lessons", async () => {
+  const r = rig({ items: [item(51)] });
+  await runWorkTick(r.deps);
+  expect(r.calls.notes[0]).toEqual(["one", "two", "three"]);
+  expect(r.calls.memory[0]).toBe("- use bun");
+});
+
+test("what the owner told vicrew to remember is not posted in the MR, even when the worker quotes it", async () => {
+  const r = rig({
+    items: [item(51)],
+    memory: "- customer A owes 5 million",
+    summary: "Fixed the total.\nAs told: Customer A  owes 5 million.",
+  });
+  await runWorkTick(r.deps);
+  const create = r.cmdsRaw.find((c) => c[0] === "gh" && c[2] === "create") ?? [];
+  const body = create[create.indexOf("--body") + 1] ?? "";
+  expect(body).toContain("Fixed the total.");
+  expect(body).not.toMatch(/owes/i);
+  expect(r.store.getKv("work:job") ?? "").not.toMatch(/owes/i);
+});
+
+test("work that quotes the owner's memory is never pushed, and the owner is told without the quote", async () => {
+  const memory = "- customer A owes 5 million";
+  const quoted = [
+    { messages: "fix: total\n\n- Customer A owes 5 million" },
+    { changes: "+++ b/a.ts\n+// customer A owes\n+5 million" },
+    { fails: true },
+  ];
+  for (const log of quoted) {
+    const r = rig({ items: [item(51)], memory, log });
+    await runWorkTick(r.deps);
+    const all = r.cmds.join("\n");
+    expect(all).toContain("origin/develop..HEAD");
+    expect(all).not.toMatch(/git push|pr create/);
+    expect(r.sent.join("\n")).toMatch(/chưa push/);
+    expect(r.sent.join("\n")).not.toMatch(/owes/i);
+  }
+  // a line that was there before, or is taken out, is not the worker's quote
+  const old = rig({
+    items: [item(51)],
+    memory,
+    log: { changes: "-customer A owes 5 million\n customer A owes 5 million" },
+  });
+  await runWorkTick(old.deps);
+  expect(old.cmds.join("\n")).toMatch(/git push[\s\S]*pr create/);
 });
 
 test("nothing the tick runs is ever a merge or a push to a protected branch", async () => {
@@ -227,14 +294,56 @@ test("a review that passed means wait for the owner: no action, no spam", async 
   expect(r.cmds.filter((c) => c.startsWith("gh pr merge"))).toEqual([]);
 });
 
-test("merged: label done, tell the owner, write a lesson, free the slot", async () => {
+test("merged without any trouble: label done, tell the owner, free the slot, propose no lesson", async () => {
   const r = rig({ pr: open({ state: "merged" }), comments: [verdict("APPROVED")] });
   seedJob(r.store);
   await runWorkTick(r.deps);
   expect(r.cmds.join("\n")).toContain("gh issue edit 51 --repo o/tickets --add-label done");
   expect(r.sent.some((s) => s.includes("#51"))).toBe(true);
-  expect(r.knowledge.notes).toHaveLength(1);
+  expect(r.learned).toEqual([]);
   expect(r.store.getKv("work:job")).toBeFalsy();
+});
+
+test("a job that needed a review fix proposes one lesson when merged, after it ended", async () => {
+  const o = { pr: open(), comments: [verdict("BLOCK MERGE: missing validation")] };
+  const r = rig(o);
+  seedJob(r.store);
+  await runWorkTick(r.deps);
+  expect(r.learned).toEqual([]);
+  o.pr = open({ state: "merged" });
+  await runWorkTick(r.deps);
+  expect(r.learned).toHaveLength(1);
+  expect(r.learned[0]).toMatchObject({
+    jobOpen: false,
+    t: { how: "fixed", ticket: { id: "51", title: "ticket 51", url: "u51", repo: "o/web" } },
+  });
+  expect(r.learned[0]?.t.notes.join()).toContain("missing validation");
+});
+
+test("a merge conflict is no lesson", async () => {
+  const o = { pr: open({ mergeable: "CONFLICTING" }) };
+  const r = rig(o);
+  seedJob(r.store);
+  await runWorkTick(r.deps);
+  expect(r.calls.implement).toBe(1);
+  o.pr = open({ state: "merged" });
+  await runWorkTick(r.deps);
+  expect(r.learned).toEqual([]);
+});
+
+test("a job given up proposes one lesson with its last three reasons, and a failure there changes nothing", async () => {
+  const r = rig({ items: [item(51)], scan: "fail" });
+  await runWorkTick(r.deps);
+  expect(r.learned).toHaveLength(1);
+  expect(r.learned[0]).toMatchObject({ jobOpen: false, t: { how: "gave up" } });
+  expect(r.learned[0]?.t.notes.length).toBeLessThanOrEqual(3);
+  expect(r.learned[0]?.t.notes.join()).toContain("1 high finding");
+  const s = rig({ items: [item(51)], scan: "fail" });
+  s.deps.learn = async () => {
+    throw new Error("model down");
+  };
+  await expect(runWorkTick(s.deps)).resolves.toBeUndefined();
+  expect(s.logs.join()).toContain("model down");
 });
 
 test("needs-human: tell the owner once, drop the job, and do not re-pick that ticket", async () => {
@@ -245,6 +354,7 @@ test("needs-human: tell the owner once, drop the job, and do not re-pick that ti
   expect(r.store.getKv("work:job")).toBeFalsy();
   await runWorkTick(r.deps);
   expect(r.calls.implement).toBe(0);
+  expect(r.learned).toEqual([]); // the work itself went well
 });
 
 test("a failed poll does not crash the tick or change anything", async () => {

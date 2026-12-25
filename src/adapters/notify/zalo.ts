@@ -134,9 +134,14 @@ export class ZaloNotifier implements Channel {
   }
 
   sendCard(c: Card): Promise<{ ok: boolean; messageRef?: string; error?: string }> {
-    const picks = c.buttons.map((b) => `${b.n} ${b.label}`).join(" · ");
-    const line = c.code && picks ? `${this.lang === "vi" ? "Trả lời" : "Reply"}: ${picks}  (#${c.code})` : "";
-    return this.deliver([c.text, c.foot, c.url, line].filter(Boolean).join("\n\n"));
+    const vi = this.lang === "vi";
+    const lines = c.buttons.map((b) => {
+      const type = `${b.n} ${c.code}${b.words === "needed" ? (vi ? " <nội dung>" : " <text>") : ""}`;
+      const more = vi ? " (thêm chữ phía sau để sửa lại lời)" : " (add words to change it)";
+      return `${vi ? "Nhắn" : "Send"} ${type} → ${b.label}${b.words === "optional" ? more : ""}`;
+    });
+    const how = c.code ? lines.join("\n") : "";
+    return this.deliver([c.text, c.foot, c.url, how].filter(Boolean).join("\n\n"));
   }
 
   async typing(): Promise<void> {

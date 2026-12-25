@@ -165,6 +165,26 @@ const BaseProfile = z.object({
       summaryModel: z.string().min(1).default("haiku"),
     })
     .default({ enabled: false, pollSeconds: 120, ignoreAuthors: [], summaryModel: "haiku" }),
+  reminders: z
+    .object({
+      enabled: z.boolean().default(false),
+      time: hhmm.default("09:00"),
+      repos: z.array(z.string().min(1)).min(1).optional(),
+      prIdleHours: z.number().int().positive().default(48),
+      urgentLabel: z.string().min(1).default("P1"),
+      urgentHours: z.number().int().positive().default(24),
+      againDays: z.number().int().positive().default(3),
+      pollSeconds: z.number().int().min(300).default(600),
+    })
+    .default({
+      enabled: false,
+      time: "09:00",
+      prIdleHours: 48,
+      urgentLabel: "P1",
+      urgentHours: 24,
+      againDays: 3,
+      pollSeconds: 600,
+    }),
   access: z.record(z.string().min(1), z.enum(["read", "comment", "write"])).optional(),
 });
 
@@ -197,6 +217,9 @@ export const ProfileSchema = BaseProfile.superRefine((p, ctx) => {
   for (const r of p.events.repos ?? [])
     if (!known.has(repoKey(r)))
       bad(["events", "repos"], `${r} is not a repo of this profile (the tracker or vcs.repos)`);
+  const codeKeys = new Set(p.vcs.repos.map(repoKey));
+  for (const r of p.reminders.repos ?? [])
+    if (!codeKeys.has(repoKey(r))) bad(["reminders", "repos"], `${r} is not in vcs.repos`);
   if (p.access) validateAccess(p, bad);
 });
 

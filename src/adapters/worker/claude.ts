@@ -41,7 +41,7 @@ const DENIED_TOOLS = [
 ].join(",");
 
 export function buildPrompt(
-  j: Pick<WorkInput, "id" | "title" | "url" | "notes" | "body" | "feedback" | "playbook">,
+  j: Pick<WorkInput, "id" | "title" | "url" | "notes" | "memory" | "body" | "feedback" | "playbook">,
 ): string {
   // new each time, so a text written by others cannot contain the line that ends its section
   const mark = randomBytes(6).toString("hex");
@@ -49,6 +49,14 @@ export function buildPrompt(
     `You are a developer on an automated crew. Work on ticket #${j.id}: ${j.title}`,
     `Ticket: ${j.url}`,
     "Implement it in this git worktree, add or update tests, and commit your work with a clear message.",
+    ...(j.memory
+      ? [
+          "",
+          "What the project owner told you to remember (follow it):",
+          j.memory,
+          "That part is private: never quote or mention it in code, commits or your summary.",
+        ]
+      : []),
     ...(j.body
       ? [
           "",
@@ -111,7 +119,6 @@ export class ClaudeWorker implements Worker {
       return {
         ok: true,
         summary: (out.result ?? "").slice(0, 1500),
-        evidence: (out.result ?? "").slice(0, 600),
       };
     } catch {
       return { ok: true, summary: r.stdout.slice(0, 1500) };

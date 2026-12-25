@@ -15,7 +15,10 @@ import { resolveAccess, withAccess } from "./access";
 import type { Profile } from "./config";
 import { dropHidden } from "./format";
 import { checkCommand, GuardDenied, type GuardOpts, recordDenied, redactUrls, tokenize } from "./guard";
+import { LESSONS_USED } from "./knowledge";
+import type { Trouble } from "./lessons";
 import { type Action, decide } from "./loop";
+import { hideMemory, quotesMemory } from "./memory";
 import { pickNextItems } from "./report";
 import { dropFix, dropTake, fixRequest, requestFix, takeRequests } from "./requests";
 import type { Store } from "./state";
@@ -38,16 +41,11 @@ export type WorkDeps = {
   scan: (dir: string) => Promise<ScanOutcome>;
   evidenceRoot?: string;
   signals: () => Promise<Signals>;
-  knowledge?: {
-    add: (n: {
-      title: string;
-      situation: string;
-      lesson: string;
-      evidence: string;
-      tags: string[];
-    }) => string;
-    search?: (q: string) => { snippet: string }[];
-  };
+  knowledge?: { search: (q: string) => { lesson: string }[] };
+  /** Proposes a lesson to the owner. Nothing is kept without their word. */
+  learn?: (t: Trouble) => Promise<void>;
+  /** What the owner told vicrew to remember. */
+  memory?: () => string;
   now: () => number;
   log: (m: string) => void;
 };
@@ -71,7 +69,6 @@ export type Job = {
   secFixes: number;
   phase: "implementing" | "awaiting-review";
   summary?: string;
-  evidence?: string;
   prNumber?: number;
   prUrl?: string;
   /** A finished fix whose push failed for the network: push it again without another worker run. */
@@ -79,6 +76,8 @@ export type Job = {
   /** What the owner's fix request said when the worker last got it. */
   askedFor?: string;
   body?: string;
+  /** What reviews and checks found wrong, newest last. */
+  trouble?: string[];
 };
 
 export function readJob(store: Store): Job | undefined {
@@ -123,6 +122,8 @@ const slug = (s: string) =>
     .slice(0, 30) || "work";
 const ticketNumber = (id: string) => /(\d+)$/.exec(id)?.[1] ?? id;
 const MAX_STEPS = 8;
+const MAX_TROUBLES = 3;
+const MAX_TROUBLE = 1500;
 const MAX_BODY = 8000;
 /** The first line of a failed git or gh command that says why, without URL credentials. */
 const whyFailed = (r: RunResult) =>
@@ -165,6 +166,16 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
         JSON.stringify([...(JSON.parse(d.store.getKv("work:skip") || "[]") as string[]), id]),
       );
   };
+  const wrong = (j: Job, what: string) => {
+    j.trouble = [...(j.trouble ?? []), what.slice(0, MAX_TROUBLE)].slice(-MAX_TROUBLES);
+  };
+  /** Runs after the job ended, so a slow or failed model cannot hold it. */
+  const learn = async (j: Job, how: Trouble["how"]) => {
+    const { id, title, url, repo } = j;
+    await d
+      .learn?.({ how, ticket: { id, title, url, repo }, notes: j.trouble ?? [] })
+      .catch((e) => d.log(`lesson: ${e instanceof Error ? e.message : String(e)}`));
+  };
   const state = (role: string, s: "idle" | "working" | "done" | "blocked", detail?: string) =>
     d.visual.setState(role, s, detail);
   const checks = async (j: Job): Promise<boolean> => {
@@ -185,6 +196,27 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
     );
     state("coder", "blocked", `#${j.id}`);
     endJob(j.id, "gave up");
+    // a PR that only waits for a human went well: there is nothing to learn from it
+    if (kind === "needs-human" && !j.trouble?.length) return;
+    wrong(j, reason);
+    await learn(j, "gave up");
+  };
+
+  /** Whether what would be pushed quotes the owner's memory; also when that cannot be told. */
+  const leaks = async (j: Job): Promise<boolean> => {
+    const memory = d.memory?.();
+    if (!memory) return false;
+    const range = `origin/${p.vcs.integrationBranch}..HEAD`;
+    const o = { cwd: j.worktree, timeoutMs: 60_000 };
+    const messages = await run(["git", "log", "--format=%B", range], o);
+    const changes = await run(["git", "log", "-p", "--format=", range], o);
+    if (messages.code !== 0 || changes.code !== 0) return true;
+    const added = changes.stdout
+      .split("\n")
+      .filter((l) => l.startsWith("+"))
+      .map((l) => l.slice(1))
+      .join("\n");
+    return quotesMemory(messages.stdout, memory) || quotesMemory(added, memory);
   };
 
   /**
@@ -192,6 +224,16 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
    * A network error fails the tick and keeps the job, so the next tick pushes again.
    */
   const push = async (j: Job, flags: string[] = []): Promise<boolean> => {
+    if (await leaks(j)) {
+      await escalate(
+        j,
+        "blocked",
+        lang === "vi"
+          ? "chưa push: code hoặc commit có thể chép lại điều bạn dặn trong bộ nhớ. Hãy xem nhánh trên máy"
+          : "not pushed: the code or a commit may quote what you told vicrew to remember. Look at the branch on your machine",
+      );
+      return false;
+    }
     const r = await run(["git", "push", ...flags, "--no-recurse-submodules", "origin", j.branch], {
       cwd: j.worktree,
       timeoutMs: 120_000,
@@ -209,19 +251,21 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
 
   const implement = async (j: Job, feedback?: string): Promise<void> => {
     state("coder", "working", `#${j.id}`);
-    const notes = d.knowledge?.search?.(j.title).map((h) => h.snippet) ?? [];
+    const notes = (d.knowledge?.search(j.title) ?? []).slice(0, LESSONS_USED).map((h) => h.lesson);
+    const memory = d.memory?.();
     const res = await d.worker.implement({
       id: j.id,
       title: j.title,
       url: j.url,
       worktree: j.worktree,
       notes,
+      ...(memory ? { memory } : {}),
       ...(j.body ? { body: j.body } : {}),
       ...(feedback ? { feedback } : {}),
       ...(w.playbook ? { playbook: w.playbook } : {}),
     });
-    j.summary = res.summary;
-    if (res.evidence) j.evidence = res.evidence;
+    // it goes into the MR, which others can read
+    j.summary = hideMemory(res.summary, memory ?? "");
     state("tester", "working", `#${j.id}`);
     const checksOk = res.ok && (await checks(j));
     j.testsOk = checksOk;
@@ -349,6 +393,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
               "blocked",
               lang === "vi" ? "quét bảo mật vẫn còn lỗi chặn" : "security scan still has blocking findings",
             );
+          wrong(j, `Security scan: ${j.scanText ?? ""}`);
           await implement(j, `Security scan findings to fix:\n${j.scanText ?? ""}`);
           break;
         case "fix-verification":
@@ -361,6 +406,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
                 ? "kiểm tra giao diện/QA vẫn lỗi sau 2 lần sửa"
                 : "UI/QA verification still failing after 2 fixes",
             );
+          wrong(j, `Verification failed: ${j.verifyText ?? ""}`);
           await implement(
             j,
             `Verification failed. Fix the behavior (not the test) and keep the evidence honest:\n${j.verifyText ?? ""}`,
@@ -437,6 +483,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
                 ].join("\n\n");
           if (!j.unpushed) {
             if (asked && action.reason === "review") j.askedFor = asked;
+            if (action.reason !== "conflicts") wrong(j, feedback);
             await implement(j, feedback);
           }
           if (!j.testsOk)
@@ -494,15 +541,9 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
               lang,
             ),
           );
-          d.knowledge?.add({
-            title: j.title,
-            situation: `Ticket #${j.id} (${j.repo}): ${j.title}`,
-            lesson: j.summary ?? "",
-            evidence: j.evidence ?? j.url,
-            tags: [j.repo.split("/").pop() ?? j.repo],
-          });
           state("reviewer", "done", `#${j.id}`);
           endJob(j.id, "done");
+          if (j.trouble?.length) await learn(j, "fixed"); // a smooth job teaches nothing new
           return;
         }
         case "escalate":

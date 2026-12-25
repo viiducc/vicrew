@@ -27,6 +27,7 @@ function harness(
     workEveryTicks?: number;
     review?: () => Promise<void>;
     events?: () => Promise<void>;
+    reminders?: () => Promise<void>;
     chat?: (signal: AbortSignal) => Promise<void>;
     onLastTick?: () => void;
     logs?: string[];
@@ -62,6 +63,7 @@ function harness(
       ...(o.work ? { work: o.work, workEveryTicks: o.workEveryTicks ?? 1 } : {}),
       ...(o.review ? { review: o.review, reviewEveryTicks: 1 } : {}),
       ...(o.events ? { events: o.events } : {}),
+      ...(o.reminders ? { reminders: o.reminders, remindersEveryTicks: 2 } : {}),
       ...(o.chat ? { chat: o.chat } : {}),
     });
   return { run, store, dir };
@@ -293,4 +295,15 @@ test("the chat listens from the start, also during a long job, and stops with th
   });
   await h.run();
   expect(seen).toEqual(["start", "stop"]);
+});
+
+test("reminders run next to the other jobs at their own pace", async () => {
+  let n = 0;
+  const h = harness(vn(13, 1, 0), async () => {}, {
+    ticks: 5,
+    work: () => new Promise((r) => setTimeout(r, 20)),
+    reminders: async () => void n++,
+  });
+  await h.run();
+  expect(n).toBe(3); // ticks 1, 3, 5
 });

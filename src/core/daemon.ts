@@ -64,6 +64,8 @@ export type DaemonDeps = {
   reviewEveryTicks?: number;
   events?: () => Promise<void>;
   eventsEveryTicks?: number;
+  reminders?: () => Promise<void>;
+  remindersEveryTicks?: number;
   /** Listens to the chats until the signal aborts, next to every other job. */
   chat?: (signal: AbortSignal) => Promise<void>;
 };
@@ -140,6 +142,7 @@ export async function runDaemon(d: DaemonDeps): Promise<void> {
     { parts: part("report", report, 1) },
     { parts: [...part("work", d.work, d.workEveryTicks), ...part("review", d.review, d.reviewEveryTicks)] },
     { parts: part("events", d.events, d.eventsEveryTicks) },
+    { parts: part("reminders", d.reminders, d.remindersEveryTicks) },
   ];
   const runParts = async (parts: Part[]) => {
     for (const p of parts) {

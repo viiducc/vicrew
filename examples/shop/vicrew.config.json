@@ -61,6 +61,14 @@
     "maxPerDay": 20,
     "autoMergeRepos": []
   },
+  "reminders": {
+    "enabled": false,
+    "time": "09:00",
+    "repos": ["acme/shop-web"],
+    "prIdleHours": 48,
+    "urgentLabel": "P1",
+    "urgentHours": 24
+  },
   "events": {
     "enabled": false,
     "pollSeconds": 120,
