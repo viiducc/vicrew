@@ -17,6 +17,11 @@ export const LABELS: Record<ActionKind, Record<Lang, string>> = {
   learn: { vi: "Lưu bài học", en: "Save lesson" },
 };
 
+const WORDS: Partial<Record<ActionKind, { words: "needed" | "optional" }>> = {
+  reply: { words: "needed" },
+  learn: { words: "optional" },
+};
+
 /** Whether the crew may still fix this PR: its job waits for review and has rounds left. */
 export function canFix(p: Profile, job: Job | undefined, repo: string, number: number): boolean {
   return (
@@ -64,7 +69,7 @@ export function renderCard(card: StoredCard, actions: StoredAction[], lang: Lang
     ...(card.url ? { url: card.url } : {}),
     ...(card.code && picks ? { code: card.code } : {}),
     buttons: actions
-      .map((a, i) => ({ id: a.id, label: LABELS[a.kind][lang], n: i + 1, state: a.state }))
+      .map((a, i) => ({ id: a.id, label: LABELS[a.kind][lang], n: i + 1, state: a.state, ...WORDS[a.kind] }))
       .filter((b) => b.state === "open")
       .map(({ state: _, ...b }) => b),
   };

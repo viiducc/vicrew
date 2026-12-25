@@ -406,3 +406,26 @@ test("doctor, with the chat on, sees a webhook that keeps numbers away from vicr
   expect(off.ok).toBe(true);
   expect(off.asked).not.toContain("getWebhookInfo");
 });
+
+test("doctor tells how full the memory is, how many lessons there are, and what reminders watch", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vicrew-doc-"));
+  const configPath = join(dir, "c.json");
+  writeFileSync(configPath, JSON.stringify({ ...profile, reminders: { enabled: true } }));
+  const run = () =>
+    runDoctor({
+      configPath,
+      secretsPath: join(dir, "s.env"),
+      dir,
+      runner: async () => ({ code: 0, stdout: "", stderr: "" }),
+      fetch: (async () => new Response("{}")) as unknown as typeof fetch,
+    }).then((r) => r.lines.join("\n"));
+  expect(await run()).toContain("memory: 0/2200 characters, 0 lessons");
+  mkdirSync(join(dir, "knowledge"));
+  writeFileSync(join(dir, "knowledge", "a.md"), "x");
+  writeFileSync(join(dir, "MEMORY.md"), "- [M1] use bun\n");
+  const out = await run();
+  expect(out).toContain("memory: 14/2200 characters, 1 lesson");
+  expect(out).toContain("reminders: o/r at 09:00");
+  writeFileSync(join(dir, "MEMORY.md"), "- word\n".repeat(1000));
+  expect(await run()).toMatch(/✗ .*MEMORY\.md/);
+});

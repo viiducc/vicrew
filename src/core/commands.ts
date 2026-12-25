@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DiscordRest } from "../adapters/notify/discord/rest";
 import type { Notifier } from "../adapters/notify/types";
@@ -9,6 +9,7 @@ import { DERIVED_NOTE } from "./access-command";
 import { CHANNEL_SECRETS, eventRepos, loadProfile, loadSecrets, type Profile } from "./config";
 import { type GenerateDeps, generateReport } from "./generate";
 import { checkCommand, redactUrls, tokenize } from "./guard";
+import { MAX_MEMORY, Memory } from "./memory";
 import { Store } from "./state";
 import { plain } from "./style";
 import { workGuardOpts } from "./work";
@@ -72,6 +73,15 @@ export async function runDoctor(d: DoctorDeps): Promise<{ ok: boolean; lines: st
     lines.push(renderAccess(table));
     if (!profile.access) lines.push(DERIVED_NOTE);
     if (profile.events.enabled) lines.push(`events: ${eventRepos(profile).join(", ")}`);
+    const { reminders } = profile;
+    if (reminders.enabled)
+      lines.push(`reminders: ${(reminders.repos ?? profile.vcs.repos).join(", ")} at ${reminders.time}`);
+    const used = new Memory(d.dir).size();
+    const notes = join(d.dir, "knowledge");
+    const n = existsSync(notes) ? readdirSync(notes).filter((f) => f.endsWith(".md")).length : 0;
+    lines.push(`memory: ${used}/${MAX_MEMORY} characters, ${n} lesson${n === 1 ? "" : "s"}`);
+    if (used > MAX_MEMORY)
+      fail(`MEMORY.md is too long: only its first ${MAX_MEMORY} characters are used — remove some lines`);
     const w = profile.work;
     const ownVerdicts =
       profile.reviewer.enabled && (w.review.marker ?? profile.reviewer.marker) === profile.reviewer.marker;

@@ -35,7 +35,7 @@ gh api repos/viiducc/vicrew/contents/install.sh --jq .content | base64 -d | bash
 curl -fsSL https://raw.githubusercontent.com/viiducc/vicrew/main/install.sh | bash
 ```
 
-Then everyday commands: `vicrew status`, `vicrew doctor`, `vicrew access`, `vicrew channel`, `vicrew report --now`, `vicrew events`, `vicrew scan`, `vicrew office install`.
+Then everyday commands: `vicrew status`, `vicrew doctor`, `vicrew access`, `vicrew channel`, `vicrew report --now`, `vicrew events`, `vicrew reminders`, `vicrew scan`, `vicrew office install`.
 
 ### From source (contributors)
 ```bash
@@ -50,11 +50,34 @@ Turn it on per profile with `"work": { "enabled": true, ... }` (see `examples/sh
 2. **Implement** with `claude -p` (narrow tool allowlist: edit files, `git add/commit`, test runners; no push, merge, `gh` or deploy).
 3. **Check**: your `work.checks` commands run in the worktree (the crew runs them itself and does not take the model's word), then the security scan.
 4. **Open an MR** into the integration branch and tell you in chat.
-5. **Wait and react**: the review bot's verdict is read from the MR comments (`work.review.marker` and patterns, language-agnostic). Blocked → a fix round (max `maxFixRounds`, then it hands the ticket to you). Needs a human, conflicts it cannot fix, or a closed MR → it tells you and moves on. Merged by you → label `done`, notify, write a lesson.
+5. **Wait and react**: the review bot's verdict is read from the MR comments (`work.review.marker` and patterns, language-agnostic). Blocked → a fix round (max `maxFixRounds`, then it hands the ticket to you). Needs a human, conflicts it cannot fix, or a closed MR → it tells you and moves on. Merged by you → label `done`, notify. After a job that was given up or needed a fix, it proposes a lesson (see [Memory and lessons](#memory-and-lessons)).
 
 Authority is enforced in code (`src/core/guard.ts` and `src/core/access.ts`) on every command the loop itself runs: it can push only `bot/*` branches, open MRs only into the integration branch, comment and set its own labels, and only in repos you gave that level (see [Repo permissions](#repo-permissions)). It can never merge, push `develop`/`staging`/`master`/`main`, deploy, publish, or edit your global `CLAUDE.md`; attempts are refused and logged as `guard_denied`. Add your own rules with `work.extraDeny` (regexes). The guard also strips `git -C`, `env`, `nohup` and shell wrappers before judging.
 
-Run one tick by hand with `vicrew work`. Lessons land in `~/.vicrew/<profile>/knowledge/` as markdown (Situation, Lesson, Evidence) with a rebuildable SQLite FTS5 index, and are searched before each new task. They stay local until you decide otherwise.
+Run one tick by hand with `vicrew work`. The three best matching lessons and everything you told it to remember go into the prompt of each new task.
+
+## Memory and lessons
+**Memory** is what you tell the bot, in any chat (needs `"chat": { "enabled": true }`):
+
+| You send | What happens |
+|---|---|
+| `remember: PRs are written in English` (or `nhớ: ...`) | stored as `M1` |
+| `forget M1` (or `quên M1`) | removed |
+| `memory` (or `bộ nhớ`) | shows all of it |
+
+It is used in every answer and every ticket, so it is short: 2,200 characters in all, 300 each. When it is full, you choose what goes. It is a plain file, `~/.vicrew/<profile>/MEMORY.md`, which you may edit. Only you write it: comments and tickets never do. Texts that look like a token are refused. These commands work at any time, also while a reply is awaited, and use no model.
+
+**Lessons** come from work that went wrong. After a ticket that was given up, or that needed a fix after a review or check, the bot drafts one rule and asks you: keep it, keep it in your own words, or ignore it. Nothing is stored without your answer. Kept ones land in `~/.vicrew/<profile>/knowledge/` as markdown (Situation, Lesson, Evidence) with a rebuildable SQLite FTS5 index. Delete a file to drop a lesson; the index follows at the next start. Both stay on your machine, but go to Claude as part of prompts. **Upgrade note:** earlier versions stored a summary of every finished ticket without asking. Those files are still used: delete the ones you do not want.
+
+## Reminders (off by default)
+```json
+"reminders": { "enabled": true, "time": "09:00", "repos": ["acme/shop-web"] }
+```
+
+- **Once a day**, after `time`: open PRs without any activity for `prIdleHours` (48), and tickets labelled `urgentLabel` (`P1`) that nobody has after `urgentHours` (24). Drafts, assigned tickets and claimed tickets are left out. The same item comes again after `againDays` (3) if nothing changed.
+- **Within `pollSeconds`** (600): an open PR whose checks failed, once per commit.
+- Nothing new means no message. No model is used and nothing is written to GitHub. `repos` picks the code repos (default: all of `vcs.repos`); tickets come from the tracker. Messages count for `notify.dailyCap`.
+- `vicrew reminders` prints what a first look would tell now, and sends nothing. Restart the background service after changing the settings.
 
 ## Repo permissions
 Your GitHub account may reach many repos. vicrew keeps its own limit per repo, in the profile's `access` table. A repo not listed is `read`.
@@ -121,10 +144,12 @@ It connects out to Discord, so no public address is needed. Turn acting from cha
 - **Privacy:** cards and answers go through Discord. Your questions, and the ticket or PR they are about, go to Claude.
 
 ## Zalo: replies by number (off by default)
-Zalo bots have no buttons, so a card ends with numbers and a short code:
+Zalo bots have no buttons, so a card ends with what to type, a number and the short code of the card:
 
 ```
-Reply: 1 Take it · 2 Reply · 3 Ignore  (#A7)
+Send 1 A7 → Take it
+Send 2 A7 <text> → Reply
+Send 3 A7 → Ignore
 ```
 
 | You send | What happens |

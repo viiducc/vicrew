@@ -6,7 +6,8 @@ export type ChannelName = "zalo" | "discord";
 
 /** `id` is an opaque random id; what it does is stored on our side. */
 /** `n` is its place among all actions of the card, so it stays the same when another one is used up. */
-export type CardButton = { id: string; label: string; n: number };
+/** `words`: the owner has to write something for it, or may. */
+export type CardButton = { id: string; label: string; n: number; words?: "needed" | "optional" };
 /** `foot` stands below the text and is never cut: what came of a button, or how much will be posted. */
 /** `code` names the card where actions are picked by number. Without one there is nothing worth picking. */
 export type Card = { text: string; foot?: string; url?: string; code?: string; buttons: CardButton[] };

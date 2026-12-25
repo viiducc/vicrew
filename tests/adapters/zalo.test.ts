@@ -113,7 +113,7 @@ test("a card is sent as its text and link: Zalo has no buttons", async () => {
   expect(bodies.map((b) => b.text)).toEqual(["a\n\nhttps://x/1"]);
 });
 
-test("a card ends with its numbers and code; without a code it looks as before", async () => {
+test("a card ends with what to type for each action; without a code it looks as before", async () => {
   const bodies: { text: string }[] = [];
   const fake = (async (_: string, init: RequestInit) => {
     bodies.push(JSON.parse(String(init.body)));
@@ -121,8 +121,8 @@ test("a card ends with its numbers and code; without a code it looks as before",
   }) as unknown as typeof fetch;
   const buttons = [
     { id: "x", label: "Take it", n: 1 },
-    { id: "y", label: "Reply", n: 2 },
-    { id: "z", label: "Ignore", n: 3 },
+    { id: "y", label: "Reply", n: 2, words: "needed" as const },
+    { id: "z", label: "Save lesson", n: 3, words: "optional" as const },
   ];
   const card = { text: "a", url: "https://x/1", code: "A7", buttons };
   const en = new ZaloNotifier({ token: "t", chatId: "1", lang: "en", fetch: fake });
@@ -131,8 +131,8 @@ test("a card ends with its numbers and code; without a code it looks as before",
   await en.sendCard({ ...card, code: undefined });
   await en.sendCard({ ...card, buttons: [] });
   expect(bodies.map((b) => b.text)).toEqual([
-    "a\n\nhttps://x/1\n\nReply: 1 Take it · 2 Reply · 3 Ignore  (#A7)",
-    "a\n\nhttps://x/1\n\nTrả lời: 1 Take it · 2 Reply · 3 Ignore  (#A7)",
+    "a\n\nhttps://x/1\n\nSend 1 A7 → Take it\nSend 2 A7 <text> → Reply\nSend 3 A7 → Save lesson (add words to change it)",
+    "a\n\nhttps://x/1\n\nNhắn 1 A7 → Take it\nNhắn 2 A7 <nội dung> → Reply\nNhắn 3 A7 → Save lesson (thêm chữ phía sau để sửa lại lời)",
     "a\n\nhttps://x/1",
     "a\n\nhttps://x/1",
   ]);

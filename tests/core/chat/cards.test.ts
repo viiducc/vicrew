@@ -173,3 +173,17 @@ test("a card with nothing but Ignore left has no code to show", () => {
   expect(c.code).toBeUndefined();
   expect(c.buttons.map((b) => b.label)).toEqual(["Ignore"]);
 });
+
+test("a button says whether its action takes words", () => {
+  const cards = new Cards(new Store(":memory:"), () => 1);
+  const { card, actions } = cards.create(
+    { repo: "o/r", number: 1, isPr: false, text: "t", url: "u", events: [] },
+    ["take", "reply", "learn", "ignore"],
+  );
+  expect(renderCard(card, actions, "en").buttons.map((b) => b.words)).toEqual([
+    undefined,
+    "needed",
+    "optional",
+    undefined,
+  ]);
+});
