@@ -102,14 +102,18 @@ export async function runReminders(d: RemindersDeps): Promise<void> {
   const any = prsDue.length + ticketsDue.length > 0;
   if (!any && unread.length) return; // nothing seen is not the same as nothing there
   if (any) {
-    const text = renderStuck(
+    const shown = renderStuck(
       { prs: prsDue.map((i) => i.x), tickets: ticketsDue.map((i) => i.x), repo: p.tracker.repo, now: t },
       p.language,
     );
     if (
       !(await send(
-        text,
-        [...prsDue, ...ticketsDue].map((i) => i.key),
+        shown.text,
+        // the ones that did not fit are named the next day
+        [
+          ...prsDue.filter((i) => shown.prs.includes(i.x)),
+          ...ticketsDue.filter((i) => shown.tickets.includes(i.x)),
+        ].map((i) => i.key),
       ))
     )
       return;

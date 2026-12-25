@@ -25,19 +25,18 @@ function since(iso: string, now: number, lang: Lang): string {
     : `${Math.floor(hours / 24)} ${L(lang, "ngày", "days")}`;
 }
 
-/** Urgent tickets nobody has and PRs that stand still, the oldest first. */
+/** Urgent tickets nobody has and PRs that stand still, the oldest first, and which of them the text names. */
 export function renderStuck(
   s: { prs: OpenPr[]; tickets: Urgent[]; repo: string; now: number },
   lang: Lang,
-): string {
+): { text: string; prs: OpenPr[]; tickets: Urgent[] } {
   const section = (
     head: string,
     rows: { repo: string; number: number; title: string; at: string }[],
     max: number,
   ) => {
     if (!rows.length) return [];
-    const sorted = [...rows].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-    const { shown, more } = capList(sorted, max);
+    const { shown, more } = capList(rows, max);
     return [
       bold(`${head} (${rows.length})`),
       ...shown.map((r) =>
@@ -46,21 +45,24 @@ export function renderStuck(
       ...(more ? [` ${L(lang, `…và ${more} mục nữa`, `…and ${more} more`)}`] : []),
     ];
   };
+  const tickets = [...s.tickets].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const prs = [...s.prs].sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt));
   const forTickets = Math.max(MAX_STUCK / 2, MAX_STUCK - s.prs.length);
   const forPrs = MAX_STUCK - Math.min(forTickets, s.tickets.length);
-  return blocks(
+  const text = blocks(
     [`⏰ ${bold(L(lang, "Đang chờ xử lý", "Waiting for someone"))}`],
     section(
       L(lang, "Ticket gấp chưa ai nhận", "Urgent tickets nobody has"),
-      s.tickets.map((t) => ({ ...t, repo: s.repo, at: t.createdAt })),
+      tickets.map((t) => ({ ...t, repo: s.repo, at: t.createdAt })),
       forTickets,
     ),
     section(
       L(lang, "PR đứng yên", "PRs standing still"),
-      s.prs.map((p) => ({ ...p, at: p.updatedAt })),
+      prs.map((p) => ({ ...p, at: p.updatedAt })),
       forPrs,
     ),
   );
+  return { text, prs: prs.slice(0, forPrs), tickets: tickets.slice(0, forTickets) };
 }
 
 export function renderFailingChecks(prs: OpenPr[], lang: Lang): string {

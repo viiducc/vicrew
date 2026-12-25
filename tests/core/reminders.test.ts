@@ -232,3 +232,17 @@ test("failing PRs past the eighth are named at the next check", async () => {
   expect(r.sent).toHaveLength(2);
   for (let i = 1; i <= 12; i++) expect(`${r.sent.join("\n")}\n`).toContain(`https://x/${i}\n`);
 });
+
+test("what did not fit in the day's message is named the next day", async () => {
+  const r = rig();
+  r.st.tickets = Array.from({ length: 11 }, (_, i) => ticket(i + 1, (30 - i) * DAY));
+  await r.run();
+  expect(r.sent[0]).toContain("#8 ");
+  expect(r.sent[0]).not.toContain("#9 ");
+  expect(r.sent[0]).toContain("…and 3 more");
+  r.st.now += DAY;
+  await r.run();
+  expect(r.sent).toHaveLength(2);
+  for (const n of [9, 10, 11]) expect(r.sent[1]).toContain(`#${n} `);
+  expect(r.sent[1]).not.toContain("#8 ");
+});

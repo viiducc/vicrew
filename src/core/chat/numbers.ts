@@ -68,10 +68,18 @@ export function withNumbers(d: ChatDeps): ChatDeps {
       const to = card ? where(card) : "GitHub";
       const n = d.cards.actions(a.cardId).findIndex((x) => x.id === a.actionId) + 1;
       const exact = `${n} ${card?.code} ${words}`;
+      // what was meant for the memory may be private: no hint that would post it
+      const hint = isMemoryLike(words)
+        ? vi
+          ? "Muốn bot nhớ, gửi: nhớ: <nội dung>. Muốn xem hoặc bỏ, gửi: bộ nhớ, quên M1"
+          : "To have something remembered, send: remember: <text>. To see or remove it, send: memory, forget M1"
+        : vi
+          ? `Nếu muốn đăng đúng dòng vừa rồi, gửi: ${exact}`
+          : `To post exactly what you just sent, send: ${exact}`;
       return say(
         vi
-          ? `Chưa đăng gì, vì đang chờ nội dung trả lời cho ${to}. Gửi nội dung, hoặc gửi 0 để hủy rồi chọn lại.\nNếu muốn đăng đúng dòng vừa rồi, gửi: ${exact}`
-          : `Nothing was posted: your reply to ${to} is awaited. Send the text, or send 0 to cancel and then pick again.\nTo post exactly what you just sent, send: ${exact}`,
+          ? `Chưa đăng gì, vì đang chờ nội dung trả lời cho ${to}. Gửi nội dung, hoặc gửi 0 để hủy rồi chọn lại.\n${hint}`
+          : `Nothing was posted: your reply to ${to} is awaited. Send the text, or send 0 to cancel and then pick again.\n${hint}`,
       );
     };
 

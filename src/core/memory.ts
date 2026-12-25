@@ -121,6 +121,9 @@ export class Memory {
 
 const sizeOf = (lines: Line[]): number => lines.map((l) => l.raw).join("\n").length;
 
+/** Shorter ones are ordinary words, which any text may hold. */
+const MIN_QUOTE_WORDS = 3;
+
 /** The text without what it quotes from the memory. Other words for the same thing are not found. */
 export function hideMemory(text: string, memory: string): string {
   const quotes = memory
@@ -133,7 +136,7 @@ export function hideMemory(text: string, memory: string): string {
         .replace(/[\s.!?]+$/, "")
         .trim(),
     )
-    .filter(Boolean)
+    .filter((l) => l.split(/\s+/).length >= MIN_QUOTE_WORDS)
     .sort((a, b) => b.length - a.length);
   let out = text.normalize("NFC");
   for (const q of quotes) {
@@ -142,3 +145,6 @@ export function hideMemory(text: string, memory: string): string {
   }
   return out;
 }
+
+export const quotesMemory = (text: string, memory: string): boolean =>
+  hideMemory(text, memory) !== text.normalize("NFC");

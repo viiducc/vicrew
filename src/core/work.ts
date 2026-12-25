@@ -18,7 +18,7 @@ import { checkCommand, GuardDenied, type GuardOpts, recordDenied, redactUrls, to
 import { LESSONS_USED } from "./knowledge";
 import type { Trouble } from "./lessons";
 import { type Action, decide } from "./loop";
-import { hideMemory } from "./memory";
+import { hideMemory, quotesMemory } from "./memory";
 import { pickNextItems } from "./report";
 import { dropFix, dropTake, fixRequest, requestFix, takeRequests } from "./requests";
 import type { Store } from "./state";
@@ -196,8 +196,27 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
     );
     state("coder", "blocked", `#${j.id}`);
     endJob(j.id, "gave up");
+    // a PR that only waits for a human went well: there is nothing to learn from it
+    if (kind === "needs-human" && !j.trouble?.length) return;
     wrong(j, reason);
     await learn(j, "gave up");
+  };
+
+  /** Whether what would be pushed quotes the owner's memory; also when that cannot be told. */
+  const leaks = async (j: Job): Promise<boolean> => {
+    const memory = d.memory?.();
+    if (!memory) return false;
+    const range = `origin/${p.vcs.integrationBranch}..HEAD`;
+    const o = { cwd: j.worktree, timeoutMs: 60_000 };
+    const messages = await run(["git", "log", "--format=%B", range], o);
+    const changes = await run(["git", "log", "-p", "--format=", range], o);
+    if (messages.code !== 0 || changes.code !== 0) return true;
+    const added = changes.stdout
+      .split("\n")
+      .filter((l) => l.startsWith("+"))
+      .map((l) => l.slice(1))
+      .join("\n");
+    return quotesMemory(messages.stdout, memory) || quotesMemory(added, memory);
   };
 
   /**
@@ -205,6 +224,16 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
    * A network error fails the tick and keeps the job, so the next tick pushes again.
    */
   const push = async (j: Job, flags: string[] = []): Promise<boolean> => {
+    if (await leaks(j)) {
+      await escalate(
+        j,
+        "blocked",
+        lang === "vi"
+          ? "chưa push: code hoặc commit có thể chép lại điều bạn dặn trong bộ nhớ. Hãy xem nhánh trên máy"
+          : "not pushed: the code or a commit may quote what you told vicrew to remember. Look at the branch on your machine",
+      );
+      return false;
+    }
     const r = await run(["git", "push", ...flags, "--no-recurse-submodules", "origin", j.branch], {
       cwd: j.worktree,
       timeoutMs: 120_000,

@@ -52,6 +52,7 @@ function rig(
     verdictProfile?: typeof profile;
     summary?: string;
     memory?: string;
+    log?: { messages?: string; changes?: string; fails?: boolean };
   } = {},
 ) {
   const store = new Store(":memory:");
@@ -79,6 +80,12 @@ function rig(
       return { code: 1, stdout: "", stderr: o.pushError };
     if (o.prCreateError && cmd[0] === "gh" && cmd[2] === "create")
       return { code: 1, stdout: "", stderr: o.prCreateError };
+    if (cmd[0] === "git" && cmd[1] === "log")
+      return {
+        code: o.log?.fails ? 128 : 0,
+        stdout: (cmd.includes("-p") ? o.log?.changes : o.log?.messages) ?? "",
+        stderr: o.log?.fails ? "fatal: bad revision" : "",
+      };
     const isCheck = cmd[0] === "bun" && cmd[1] === "test";
     if (cmd[0] === "bunx")
       return { code: o.verifyFail ? 1 : 0, stdout: "", stderr: o.verifyFail ? "cart total mismatch" : "" };
@@ -93,7 +100,7 @@ function rig(
       calls.notes.push(j.notes),
       calls.memory.push(j.memory),
       calls.feedback.push(j.feedback),
-      { ok: true, summary: o.summary ?? "did it", evidence: "ev" }
+      { ok: true, summary: o.summary ?? "did it" }
     ),
   };
   const learned: { t: Trouble; jobOpen: boolean }[] = [];
@@ -183,6 +190,32 @@ test("what the owner told vicrew to remember is not posted in the MR, even when 
   expect(body).toContain("Fixed the total.");
   expect(body).not.toMatch(/owes/i);
   expect(r.store.getKv("work:job") ?? "").not.toMatch(/owes/i);
+});
+
+test("work that quotes the owner's memory is never pushed, and the owner is told without the quote", async () => {
+  const memory = "- customer A owes 5 million";
+  const quoted = [
+    { messages: "fix: total\n\n- Customer A owes 5 million" },
+    { changes: "+++ b/a.ts\n+// customer A owes\n+5 million" },
+    { fails: true },
+  ];
+  for (const log of quoted) {
+    const r = rig({ items: [item(51)], memory, log });
+    await runWorkTick(r.deps);
+    const all = r.cmds.join("\n");
+    expect(all).toContain("origin/develop..HEAD");
+    expect(all).not.toMatch(/git push|pr create/);
+    expect(r.sent.join("\n")).toMatch(/chưa push/);
+    expect(r.sent.join("\n")).not.toMatch(/owes/i);
+  }
+  // a line that was there before, or is taken out, is not the worker's quote
+  const old = rig({
+    items: [item(51)],
+    memory,
+    log: { changes: "-customer A owes 5 million\n customer A owes 5 million" },
+  });
+  await runWorkTick(old.deps);
+  expect(old.cmds.join("\n")).toMatch(/git push[\s\S]*pr create/);
 });
 
 test("nothing the tick runs is ever a merge or a push to a protected branch", async () => {
@@ -321,6 +354,7 @@ test("needs-human: tell the owner once, drop the job, and do not re-pick that ti
   expect(r.store.getKv("work:job")).toBeFalsy();
   await runWorkTick(r.deps);
   expect(r.calls.implement).toBe(0);
+  expect(r.learned).toEqual([]); // the work itself went well
 });
 
 test("a failed poll does not crash the tick or change anything", async () => {

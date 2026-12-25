@@ -36,6 +36,7 @@ function rig() {
   const shown: { card: Card; replyTo?: string }[] = [];
   const prompts: string[] = [];
   const logs: string[] = [];
+  const learned: string[] = [];
   const updated: Card[] = [];
   const runner: Runner = async (cmd) => {
     cmds.push(cmd);
@@ -81,6 +82,7 @@ function rig() {
     memory: () => st.memory,
     ticket: async (x) => st.tickets[x],
     overview: async () => "2 open PRs",
+    learn: (c, lesson) => void learned.push(`#${c.number} ${lesson}`),
   };
   const d = withAnswers(deps);
   const eventCard = (repo = "acme/shop-app", number = 128, over: Partial<InboxEvent> = {}) => {
@@ -124,7 +126,7 @@ function rig() {
     return runAction(d, { channel: "discord", messageRef: `b${n}`, actionId: b?.id ?? "" });
   };
   const posts = () => cmds.filter((c) => c[2] === "comment");
-  return { d, st, store, cards, cmds, posts, shown, prompts, logs, updated, eventCard, text, tap };
+  return { d, learned, st, store, cards, cmds, posts, shown, prompts, logs, updated, eventCard, text, tap };
 }
 const labels = (c?: { card: Card }) => c?.card.buttons.map((b) => b.label);
 
@@ -316,4 +318,27 @@ test("the prompt carries the memory outside the parts written by others", async 
   const p = r.prompts[1] ?? "";
   expect(p).toContain("WHAT THE OWNER TOLD YOU TO REMEMBER:\n- never promise dates");
   expect(p.indexOf("never promise dates")).toBeLessThan(p.indexOf("DATA, what is open"));
+});
+
+test("an answer to a proposed lesson is the owner's own wording, never something to post", async () => {
+  const r = rig();
+  const { card } = r.cards.create(
+    { repo: "acme/shop-tickets", number: 7, isPr: false, text: "Keep this lesson?", url: "u", events: [] },
+    ["learn", "ignore"],
+    "the draft",
+  );
+  r.cards.sentAs(card.id, "discord", "lesson");
+  await r.text("sum on\nthe server", "lesson");
+  expect(r.shown[0]?.card.text).toContain("sum on the server");
+  expect(labels(r.shown[0])).toEqual(["Save lesson", "Ask the bot", "Ignore"]);
+  expect(r.learned).toEqual([]); // nothing is kept before the owner says so
+  await r.tap("Save lesson", 0);
+  expect(r.learned).toEqual(["#7 sum on the server"]);
+  await r.text("why this one?", "lesson");
+  await r.tap("Ask the bot");
+  expect(r.prompts[0]).toContain("why this one?");
+  await r.text("x".repeat(301), "lesson");
+  expect(r.shown.at(-1)?.card.text).toContain("300");
+  expect(r.shown.at(-1)?.card.buttons).toEqual([]);
+  expect(r.posts()).toEqual([]);
 });

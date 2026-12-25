@@ -93,4 +93,6 @@ test("hideMemory takes out what was quoted and leaves the rest", () => {
   expect(hideMemory("It was Written by hand.", memory)).toBe("It was […].");
   expect(hideMemory("Follows the # Rules; reuse bundles", memory)).toBe("Follows the # Rules; reuse bundles");
   expect(hideMemory("nothing private", "")).toBe("nothing private");
+  // one or two words are ordinary words, not a quote
+  expect(hideMemory("Run with: use bun", memory)).toBe("Run with: use bun");
 });

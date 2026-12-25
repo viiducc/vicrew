@@ -421,10 +421,11 @@ test("doctor tells how full the memory is, how many lessons there are, and what 
     }).then((r) => r.lines.join("\n"));
   expect(await run()).toContain("memory: 0/2200 characters, 0 lessons");
   mkdirSync(join(dir, "knowledge"));
-  writeFileSync(join(dir, "knowledge", "a.md"), "x");
+  writeFileSync(join(dir, "knowledge", "a.md"), "---\ntitle: a\naccepted: true\n---\n");
+  writeFileSync(join(dir, "knowledge", "old.md"), "---\ntitle: b\n---\n");
   writeFileSync(join(dir, "MEMORY.md"), "- [M1] use bun\n");
   const out = await run();
-  expect(out).toContain("memory: 14/2200 characters, 1 lesson");
+  expect(out).toContain("memory: 14/2200 characters, 1 lesson (1 file not used: no `accepted: true`)");
   expect(out).toContain("reminders: o/r at 09:00");
   writeFileSync(join(dir, "MEMORY.md"), "- word\n".repeat(1000));
   expect(await run()).toMatch(/✗ .*MEMORY\.md/);

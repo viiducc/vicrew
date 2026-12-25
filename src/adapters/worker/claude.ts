@@ -119,7 +119,6 @@ export class ClaudeWorker implements Worker {
       return {
         ok: true,
         summary: (out.result ?? "").slice(0, 1500),
-        evidence: (out.result ?? "").slice(0, 600),
       };
     } catch {
       return { ok: true, summary: r.stdout.slice(0, 1500) };

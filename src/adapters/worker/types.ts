@@ -12,7 +12,7 @@ export type WorkInput = {
   feedback?: string;
   playbook?: string;
 };
-export type WorkResult = { ok: boolean; summary: string; evidence?: string };
+export type WorkResult = { ok: boolean; summary: string };
 export interface Worker {
   implement(j: WorkInput): Promise<WorkResult>;
 }

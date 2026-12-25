@@ -6,6 +6,7 @@ import { describeEvents } from "../events/describe";
 import type { InboxEvent } from "../events/types";
 import { cleanText, dropHidden, shortRepo } from "../format";
 import { LESSONS_USED } from "../knowledge";
+import { checkEntry } from "../memory";
 import { takeRequests } from "../requests";
 import { localDate } from "../schedule";
 import { bold } from "../style";
@@ -13,6 +14,7 @@ import { jobsToday, readJob } from "../work";
 import type { ChatDeps } from "./actions";
 import type { ActionKind, StoredCard } from "./cards";
 import { LABELS, offerActions, renderCard } from "./offer";
+import { explain } from "./remember";
 
 export type AnswerDeps = ChatDeps & {
   /** One question to the model, which has no tools. Undefined when it did not answer. */
@@ -75,7 +77,7 @@ export function withAnswers(d: AnswerDeps): ChatDeps {
     const { card, actions } = d.cards.create(
       { ...q.about, text, foot },
       kinds,
-      kinds.includes("post") ? q.text : undefined,
+      kinds.includes("post") || kinds.includes("learn") ? q.text : undefined,
     );
     const r = await channel.sendCard(renderCard(card, actions, d.lang), { ...to, key: card.id });
     if (r.messageRef) d.cards.sentAs(card.id, q.channel, r.messageRef);
@@ -252,6 +254,17 @@ export function withAnswers(d: AnswerDeps): ChatDeps {
     const card = i.repliedTo ? d.cards.byMessage(i.channel, i.repliedTo) : undefined;
     if (!card) {
       await answer({ ...q, ...(i.repliedText ? { quoted: i.repliedText } : {}) });
+      return;
+    }
+    if (d.cards.actions(card.id).some((a) => a.kind === "learn")) {
+      const checked = checkEntry(words);
+      if (!checked.ok) {
+        await show(q, explain(checked.why, d.lang));
+        return;
+      }
+      const head = bold(vi ? "Lưu bài học theo lời của bạn?" : "Keep the lesson in your words?");
+      const own = { ...q, text: checked.text, about: card };
+      await show(own, `💡 ${head}\n\n${checked.text}`, ["learn", "ask", "ignore"]);
       return;
     }
     let canPost = false;

@@ -151,6 +151,7 @@ test.each([
   expect(r.cmds).toEqual([]);
   expect(r.asked).toEqual([]);
   expect(r.sent.at(-1)).toContain("Nothing was posted");
+  expect(r.sent.at(-1)).not.toContain(near); // no hint that would post it
   await r.say("the reply");
   expect(r.cmds).toHaveLength(1);
 });
