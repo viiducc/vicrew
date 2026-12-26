@@ -40,7 +40,7 @@ function harness(o: {
       send: async () => ({ ok: true }),
     },
     now: () => Date.UTC(2026, 11, 13, 1, 0, 0),
-    installLaunchd: async () => {
+    installService: async () => {
       installed++;
     },
   };
@@ -67,7 +67,7 @@ function harness(o: {
   };
 }
 // profile, token, tracker repo, code repos, integration branch, report time, timezone, language,
-// access for o/ba, o/app, o/api, confirm access, install launchd?
+// access for o/ba, o/app, o/api, confirm access, install the service?
 const ANSWERS = [
   "demo",
   "TOKEN-1",
@@ -121,7 +121,7 @@ test("wizard aborts without writing when the test message fails", async () => {
   expect(existsSync(join(h.home, "demo", "secrets.env"))).toBe(false);
 });
 
-test("wizard installs launchd only after an explicit yes", async () => {
+test("wizard installs the service only after an explicit yes", async () => {
   const no = harness({ answers: ANSWERS });
   await runWizard(no.io, no.deps);
   expect(no.installed()).toBe(0);

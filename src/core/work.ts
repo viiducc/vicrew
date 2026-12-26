@@ -1,4 +1,4 @@
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Notifier } from "../adapters/notify/types";
 import {
   classifyReview,
@@ -50,6 +50,10 @@ export type WorkDeps = {
   log: (m: string) => void;
 };
 
+/** Where the work on a ticket is done, next to the checkout. */
+export const worktreeOf = (repoPath: string, id: string): string =>
+  join(dirname(repoPath), `${basename(repoPath)}-worktrees`, id);
+
 /** The one ticket the crew is on, kept in the store between ticks. */
 export type Job = {
   id: string;
@@ -83,6 +87,12 @@ export type Job = {
 export function readJob(store: Store): Job | undefined {
   const raw = store.getKv("work:job");
   return raw ? (JSON.parse(raw) as Job) : undefined;
+}
+
+/** The crew leaves this ticket alone until the owner asks for it again. */
+export function skipTicket(store: Store, id: string): void {
+  const all = JSON.parse(store.getKv("work:skip") || "[]") as string[];
+  store.setKv("work:skip", JSON.stringify([...new Set([...all, id])]));
 }
 
 const dayKey = (now: number) => `work:day:${new Date(now).toISOString().slice(0, 10)}`;
@@ -160,11 +170,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
     dropFix(d.store); // it was about this job
     dropTake(d.store, Number(id)); // so was this: a new try is a new request
     d.store.setKv("watch:fp", ""); // look again right away: more work may be waiting
-    if (how === "gave up")
-      d.store.setKv(
-        "work:skip",
-        JSON.stringify([...(JSON.parse(d.store.getKv("work:skip") || "[]") as string[]), id]),
-      );
+    if (how === "gave up") skipTicket(d.store, id);
   };
   const wrong = (j: Job, what: string) => {
     j.trouble = [...(j.trouble ?? []), what.slice(0, MAX_TROUBLE)].slice(-MAX_TROUBLES);
@@ -719,7 +725,7 @@ export async function runWorkTick(d: WorkDeps): Promise<void> {
       .then((t) => dropHidden(t?.body ?? "").slice(0, MAX_BODY))
       .catch(() => "");
     if (text.trim()) base.body = text;
-    base.worktree = join(dirname(repoPath), `${repoPath.split("/").pop()}-worktrees`, id);
+    base.worktree = worktreeOf(repoPath, id);
     try {
       if (p.tracker.claimLabel)
         await run(

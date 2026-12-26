@@ -10,7 +10,7 @@ work live in [Herdr](https://herdr.dev) as an office of little agents.
 
 <p align="center"><sub>Eleven agents in <a href="https://herdr.dev">Herdr</a> using the <a href="https://github.com/michaellandi/herdr-office-layout">herdr-office-layout</a> (MIT) by michaellandi. Each agent reports <code>working / blocked / done</code> through Herdr's OSC 7501 status protocol, the same mechanism vicrew will use. Demo agents are scripted.</sub></p>
 
-> Status: **P0–P2 + knowledge built** — daily report and message templates, guided setup, launchd service, security scanning, and the autonomous work loop (ticket → MR → review → fix), command guard, idle wake-up and a local knowledge base. The work loop is **off by default** and has been tested with fakes, not yet against a live repo. **Next:** running the daemon inside Herdr (P3), more idle modes and trackers (P5). See `docs/superpowers/`.
+> Status: **P0–P2 + knowledge built** — daily report and message templates, guided setup, background service (macOS and Linux), security scanning, and the autonomous work loop (ticket → MR → review → fix), command guard, idle wake-up and a local knowledge base. The work loop is **off by default** and has been tested with fakes, not yet against a live repo. **Next:** running the daemon inside Herdr (P3), more idle modes and trackers (P5). See `docs/superpowers/`.
 
 ## What it does
 - **Daily report** at a set time (default 07:00): yesterday / today / blockers, sent to Zalo, Discord or both.
@@ -24,7 +24,7 @@ work live in [Herdr](https://herdr.dev) as an office of little agents.
   playbooks) adapts it. The repo ships a made-up example in `examples/shop/`; real projects keep their profile privately under `~/.vicrew/<name>/`.
 
 ## Install (one command, planned)
-Needs macOS and `git`. The installer adds Bun and `gh` if missing, installs `vicrew`, then runs a
+Needs macOS or Linux, `git`, `curl` and a logged-in `gh`. The installer adds Bun if missing (on Linux that needs `unzip`), installs `vicrew`, then runs a
 guided setup (chat bot, repos, Herdr office, background service).
 
 ```bash
@@ -35,13 +35,20 @@ gh api repos/viiducc/vicrew/contents/install.sh --jq .content | base64 -d | bash
 curl -fsSL https://raw.githubusercontent.com/viiducc/vicrew/main/install.sh | bash
 ```
 
-Then everyday commands: `vicrew status`, `vicrew doctor`, `vicrew access`, `vicrew channel`, `vicrew report --now`, `vicrew events`, `vicrew reminders`, `vicrew scan`, `vicrew office install`.
+Then everyday commands: `vicrew status`, `vicrew doctor`, `vicrew access`, `vicrew channel`, `vicrew report --now`, `vicrew events`, `vicrew reminders`, `vicrew scan`, `vicrew service`, `vicrew export`, `vicrew import`, `vicrew office install`.
 
 ### From source (contributors)
 ```bash
 bun install
 bun run src/cli.ts setup
 ```
+
+## Background service and moving to another machine
+- `vicrew service install` runs a profile in the background: launchd on macOS, a systemd user service on Linux. It says so only when the tokens are there and the daemon keeps running. `vicrew service remove` stops it; the profile stays. On Linux it also runs while you are logged out; if that needs more rights, the command to run is printed. Log in as the user itself (ssh), not through `su` or `sudo`.
+- `vicrew export [--out <file>]` writes one file with the config, state, memory and lessons. It works while the daemon runs, so it also serves as a backup. An existing file is never overwritten. Bot tokens are left out; `--with-secrets` adds them **unencrypted**.
+- `vicrew import <file> [--profile <name>]` puts it back as a new profile and starts nothing. It asks where the checkouts are now and lists what is left: logging in to `gh` and `claude`, tokens, the check and the start. A profile that exists is never replaced.
+- A ticket whose PR is open goes on from its pushed branch. Work that was never pushed starts again.
+- **Run a profile on one machine at a time.** Two would split the chat messages and could answer twice. The standby machine only holds the file, or an imported profile that is not started.
 
 ## Work loop (off by default)
 Turn it on per profile with `"work": { "enabled": true, ... }` (see `examples/shop/`). Each poll (default 120 s) is a cheap `gh` read with no model call; the crew only wakes when a ticket, comment or MR changes.
@@ -256,7 +263,7 @@ Typing `all` for repos is allowed but is echoed loudly (`ALL n repos`). A profil
 
 ## Secrets
 - Secrets live only in `~/.vicrew/<profile>/secrets.env` (created with mode `600`, outside any repo). Keys: `ZALO_BOT_TOKEN`, `ZALO_CHAT_ID`, `DISCORD_BOT_TOKEN`, `DISCORD_OWNER_ID`, `DISCORD_CHANNEL_ID`; only the ones of the chats you use are needed.
-- `vicrew setup` asks for each bot token once, checks it with the chat service, and writes it only to that file. It is never put in the config, the launchd plist, git, or logs.
+- `vicrew setup` asks for each bot token once, checks it with the chat service, and writes it only to that file. It is never put in the config, the service file, git, or logs.
 - Errors and `vicrew doctor` redact the tokens (Zalo's travels in the URL path) and list missing keys by name, never values.
 - `secrets.env` and `.vicrew/` are git-ignored here. Never paste a token into an issue, MR or chat; if one leaks, revoke it in Zalo Bot Creator or the Discord Developer Portal and rerun `vicrew setup`.
 - Rotate a token by editing `secrets.env` (or rerun `vicrew setup` and choose to redo the profile).

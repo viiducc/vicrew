@@ -22,9 +22,10 @@ BIN="$HOME/.local/bin"
 
 need git "install git first (macOS: xcode-select --install)"
 need curl "install curl first"
-need gh "install the GitHub CLI (macOS: brew install gh) and run: gh auth login"
+need gh "install the GitHub CLI (macOS: brew install gh, Linux: https://github.com/cli/cli/blob/trunk/docs/install_linux.md) and run: gh auth login"
 
 if ! command -v bun >/dev/null 2>&1; then
+  [ "$(uname -s)" = Darwin ] || need unzip "the Bun installer uses it (Debian/Ubuntu: sudo apt install unzip)"
   say "Installing Bun..."
   curl -fsSL https://bun.sh/install | bash
   PATH="$HOME/.bun/bin:$PATH"

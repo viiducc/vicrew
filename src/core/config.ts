@@ -270,8 +270,10 @@ export function eventDailyCap(p: Profile): number {
   return p.events.dailyCap ?? (p.notify.channels.includes("zalo") ? 30 : 100);
 }
 
-export function loadProfile(path: string): Profile {
-  const parsed = ProfileSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
+export const loadProfile = (path: string): Profile => parseProfile(readFileSync(path, "utf8"), path);
+
+export function parseProfile(text: string, path: string): Profile {
+  const parsed = ProfileSchema.safeParse(JSON.parse(text));
   if (!parsed.success) {
     const lines = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
     throw new Error(`Invalid profile ${path}:\n${lines.join("\n")}`);

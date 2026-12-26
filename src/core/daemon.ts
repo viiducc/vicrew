@@ -21,20 +21,25 @@ function looksLikeVicrew(pid: number): boolean {
   return r.exitCode === 0 && /vicrew|cli\.ts/.test(r.stdout.toString());
 }
 
+/** The process id of the daemon that runs now for the profile in `dir`. */
+export function runningPid(
+  dir: string,
+  isVicrew: (pid: number) => boolean = looksLikeVicrew,
+): number | undefined {
+  const file = join(dir, "vicrew.pid");
+  const pid = existsSync(file) ? Number(readFileSync(file, "utf8").trim()) : 0;
+  return Number.isInteger(pid) && pid > 0 && alive(pid) && isVicrew(pid) ? pid : undefined;
+}
+
 export function acquireLock(
   dir: string,
   pid = process.pid,
   isVicrew: (pid: number) => boolean = looksLikeVicrew,
 ): boolean {
   mkdirSync(dir, { recursive: true });
-  const file = join(dir, "vicrew.pid");
-  if (existsSync(file)) {
-    const other = Number(readFileSync(file, "utf8").trim());
-    const heldByOther =
-      Number.isInteger(other) && other > 0 && other !== pid && alive(other) && isVicrew(other);
-    if (heldByOther) return false;
-  }
-  writeFileSync(file, String(pid));
+  const other = runningPid(dir, isVicrew);
+  if (other !== undefined && other !== pid) return false;
+  writeFileSync(join(dir, "vicrew.pid"), String(pid));
   return true;
 }
 

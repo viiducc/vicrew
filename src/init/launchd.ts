@@ -9,29 +9,32 @@ export type PlistOpts = {
   profile: string;
   home: string;
   logDir: string;
+  vicrewHome?: string;
 };
+
+const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 export function renderPlist(o: PlistOpts): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>Label</key><string>${o.label}</string>
+  <key>Label</key><string>${xml(o.label)}</string>
   <key>ProgramArguments</key><array>
-    <string>${o.bunPath}</string>
-    <string>${o.cliPath}</string>
+    <string>${xml(o.bunPath)}</string>
+    <string>${xml(o.cliPath)}</string>
     <string>run</string>
     <string>--profile</string>
-    <string>${o.profile}</string>
+    <string>${xml(o.profile)}</string>
   </array>
   <key>EnvironmentVariables</key><dict>
-    <key>PATH</key><string>${o.home}/.local/bin:${o.home}/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
-    <key>HOME</key><string>${o.home}</string>
+    <key>PATH</key><string>${xml(o.home)}/.local/bin:${xml(o.home)}/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>HOME</key><string>${xml(o.home)}</string>${o.vicrewHome ? `\n    <key>VICREW_HOME</key><string>${xml(o.vicrewHome)}</string>` : ""}
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>300</integer>
-  <key>StandardOutPath</key><string>${o.logDir}/vicrew.log</string>
-  <key>StandardErrorPath</key><string>${o.logDir}/vicrew.err</string>
+  <key>StandardOutPath</key><string>${xml(o.logDir)}/vicrew.log</string>
+  <key>StandardErrorPath</key><string>${xml(o.logDir)}/vicrew.err</string>
 </dict></plist>
 `;
 }
