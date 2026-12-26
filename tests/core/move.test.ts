@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { main } from "../../src/cli";
 import { runExport, runImport } from "../../src/core/move";
 import { takeRequests } from "../../src/core/requests";
 import { Store } from "../../src/core/state";
@@ -218,4 +219,73 @@ test("a local branch with the same name is not reset", async () => {
   expect(await r.import()).toBe(0);
   expect(sh(app, "git", "log", "-1", "--format=%s", "bot/7-t")).toBe("only here");
   expect(r.text()).toContain("already exists");
+});
+
+test("nothing is on disk while the questions are asked", async () => {
+  const r = rig({ repoPaths: { "acme/app": "/old/app" } });
+  r.export(true);
+  const seen: string[][] = [];
+  await runImport({
+    file: r.file,
+    dirOf: (n) => join(r.fresh, n),
+    io: {
+      say: () => {},
+      ask: async () => {
+        seen.push(readdirSync(r.fresh));
+        return "";
+      },
+    },
+    runner: bunRunner,
+    home: r.fresh,
+  });
+  expect(seen).toEqual([[]]);
+});
+
+test("a job that cannot be read is dropped, and the steps are still shown", async () => {
+  const r = rig();
+  r.store.setKv("work:job", "{bad");
+  r.export();
+  expect(await r.import()).toBe(0);
+  expect(new Store(join(r.fresh, "p", "state.db")).getKv("work:job")).toBe("");
+  expect(r.text()).toContain("Left to do");
+});
+
+test("a place that cannot be written gives a sentence, not a stack trace", async () => {
+  const r = rig();
+  r.export();
+  const io = { say: (s: string) => void r.said.push(s), ask: async () => "" };
+  const dirOf = (n: string) => join(r.file, n); // below a file
+  expect(await runImport({ file: r.file, dirOf, io, runner: bunRunner, home: r.fresh })).toBe(1);
+  expect(r.text()).toContain("Not imported");
+});
+
+test("on the command line an option without its value is refused, and options may come first", async () => {
+  const r = rig();
+  const before = process.env.VICREW_HOME;
+  const cwd = process.cwd();
+  try {
+    process.env.VICREW_HOME = r.old;
+    process.chdir(r.fresh);
+    expect(await main(["export", "--profile", "p", "--out", "--with-secrets"])).toBe(1);
+    expect(await main(["export", "--profile", "p", "--out"])).toBe(1);
+    expect(readdirSync(r.fresh)).toEqual([]);
+    r.export();
+    process.env.VICREW_HOME = join(r.fresh, "home");
+    expect(await main(["import", r.file, "--profile"])).toBe(1);
+    expect(await main(["import", "--profile", "q", r.file])).toBe(0);
+    expect(readdirSync(join(r.fresh, "home"))).toEqual(["q"]);
+  } finally {
+    process.chdir(cwd);
+    if (before === undefined) delete process.env.VICREW_HOME;
+    else process.env.VICREW_HOME = before;
+  }
+});
+
+test("skipping a checkout turns the work loop off instead of failing the import", async () => {
+  const r = rig({ enabled: true, repos: ["acme/app"], repoPaths: { "acme/app": "/old/app" } });
+  r.export();
+  expect(await r.import()).toBe(0);
+  const { work } = JSON.parse(readFileSync(join(r.fresh, "p", "vicrew.config.json"), "utf8"));
+  expect(work).toMatchObject({ enabled: false, repos: ["acme/app"], repoPaths: {} });
+  expect(r.text()).toContain("work loop is off");
 });

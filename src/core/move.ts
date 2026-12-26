@@ -15,7 +15,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { z } from "zod";
 import type { WizardIO } from "../init/wizard";
 import type { Runner } from "../util/exec";
-import { CHANNEL_SECRETS, loadProfile, loadSecrets, type Profile } from "./config";
+import { CHANNEL_SECRETS, loadSecrets, type Profile, parseProfile } from "./config";
 import { redactUrls } from "./guard";
 import { isValidProfileName } from "./paths";
 import { requestTake } from "./requests";
@@ -140,18 +140,22 @@ export async function runImport(d: ImportDeps): Promise<number> {
     say(`${dir} already exists and is not touched. Use another name with --profile, or move it away.`);
     return 1;
   }
-  mkdirSync(dirname(dir), { recursive: true });
-  const tmp = mkdtempSync(`${dir}.import-`);
+  let tmp: string | undefined;
   let profile: Profile;
+  let config: string;
   try {
+    config = Buffer.from(copy.files[CONFIG] ?? "", "base64").toString("utf8");
+    parseProfile(config, CONFIG);
+    config = await askPaths(config, d);
+    profile = parseProfile(config, CONFIG);
+    // written only after the last question, so stopping at one leaves no tokens behind
+    mkdirSync(dirname(dir), { recursive: true });
+    tmp = mkdtempSync(`${dir}.import-`);
     for (const [f, data] of Object.entries(copy.files)) {
       const to = join(tmp, f);
       mkdirSync(dirname(to), { recursive: true });
-      writeFileSync(to, Buffer.from(data, "base64"), { mode: 0o600 });
+      writeFileSync(to, f === CONFIG ? config : Buffer.from(data, "base64"), { mode: 0o600 });
     }
-    loadProfile(join(tmp, CONFIG));
-    await askPaths(join(tmp, CONFIG), d);
-    profile = loadProfile(join(tmp, CONFIG));
     if (existsSync(join(tmp, STATE))) {
       const store = new Store(join(tmp, STATE));
       try {
@@ -163,13 +167,13 @@ export async function runImport(d: ImportDeps): Promise<number> {
     }
     renameSync(tmp, dir);
   } catch (e) {
-    rmSync(tmp, { recursive: true, force: true });
+    if (tmp) rmSync(tmp, { recursive: true, force: true });
     say(`Not imported: ${message(e)}`);
     return 1;
   }
 
   say(`\nImported profile "${name}" into ${dir} (copy of ${copy.createdAt}).`);
-  if (copy.home !== d.home && readFileSync(join(dir, CONFIG), "utf8").includes(copy.home))
+  if (copy.home !== d.home && config.includes(copy.home))
     say(
       `The config still names folders under ${copy.home}, the old home. Correct them in ${join(dir, CONFIG)}.`,
     );
@@ -179,6 +183,9 @@ export async function runImport(d: ImportDeps): Promise<number> {
     const store = new Store(join(dir, STATE));
     try {
       await moveJob(store, profile, d);
+    } catch (e) {
+      store.setKv("work:job", "");
+      say(`The ticket that was in progress could not be taken along: ${message(e)}`);
     } finally {
       store.close();
     }
@@ -196,13 +203,13 @@ export async function runImport(d: ImportDeps): Promise<number> {
   return 0;
 }
 
-/** The checkouts are elsewhere on this machine. */
-async function askPaths(configPath: string, d: ImportDeps): Promise<void> {
-  const raw = JSON.parse(readFileSync(configPath, "utf8")) as {
-    work?: { repoPaths?: Record<string, string> };
+/** The config with the checkouts of this machine. */
+async function askPaths(config: string, d: ImportDeps): Promise<string> {
+  const raw = JSON.parse(config) as {
+    work?: { enabled?: boolean; repos?: string[]; repoPaths?: Record<string, string> };
   };
   const paths = raw.work?.repoPaths;
-  if (!paths || !Object.keys(paths).length) return;
+  if (!paths || !Object.keys(paths).length) return config;
   const isCheckout = (p: string) => existsSync(join(p, ".git"));
   for (const [repo, old] of Object.entries(paths)) {
     for (;;) {
@@ -211,7 +218,7 @@ async function askPaths(configPath: string, d: ImportDeps): Promise<void> {
       const path = said.trim().replace(/^~(?=\/|$)/, d.home) || offer;
       if (!path) {
         delete paths[repo];
-        d.io.say(`Skipped: no work on ${repo} until work.repoPaths names its folder.`);
+        d.io.say(`Skipped ${repo}. Its folder can be set later in work.repoPaths.`);
         break;
       }
       if (isCheckout(resolve(path))) {
@@ -221,7 +228,14 @@ async function askPaths(configPath: string, d: ImportDeps): Promise<void> {
       d.io.say(`${path} is not a git checkout. Clone ${repo} first, or press Enter to skip.`);
     }
   }
-  writeFileSync(configPath, `${JSON.stringify(raw, null, 2)}\n`, { mode: 0o600 });
+  // it needs the folder of each of its repos; dropping a repo instead would send its tickets to another one
+  if (raw.work?.enabled && raw.work.repos?.some((r) => !paths[r])) {
+    raw.work.enabled = false;
+    d.io.say(
+      "The work loop is off until each repo in work.repos has its folder: then set work.enabled again.",
+    );
+  }
+  return `${JSON.stringify(raw, null, 2)}\n`;
 }
 
 /** Pushed work goes on from its branch. Work that was never pushed stayed behind and starts again. */

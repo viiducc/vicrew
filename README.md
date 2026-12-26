@@ -44,7 +44,7 @@ bun run src/cli.ts setup
 ```
 
 ## Background service and moving to another machine
-- `vicrew service install` runs a profile in the background: launchd on macOS, a systemd user service on Linux. `vicrew service remove` stops it; the profile stays. On Linux it also runs while you are logged out; if that needs more rights, the command to run is printed. Log in as the user itself (ssh), not through `su` or `sudo`.
+- `vicrew service install` runs a profile in the background: launchd on macOS, a systemd user service on Linux. It says so only when the tokens are there and the daemon keeps running. `vicrew service remove` stops it; the profile stays. On Linux it also runs while you are logged out; if that needs more rights, the command to run is printed. Log in as the user itself (ssh), not through `su` or `sudo`.
 - `vicrew export [--out <file>]` writes one file with the config, state, memory and lessons. It works while the daemon runs, so it also serves as a backup. An existing file is never overwritten. Bot tokens are left out; `--with-secrets` adds them **unencrypted**.
 - `vicrew import <file> [--profile <name>]` puts it back as a new profile and starts nothing. It asks where the checkouts are now and lists what is left: logging in to `gh` and `claude`, tokens, the check and the start. A profile that exists is never replaced.
 - A ticket whose PR is open goes on from its pushed branch. Work that was never pushed starts again.

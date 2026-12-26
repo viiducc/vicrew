@@ -17,8 +17,8 @@ import { listen } from "./core/chat/listen";
 import { runDoctor, runReport } from "./core/commands";
 import { compose } from "./core/compose";
 import { composeChat, composeEvents, composeReview, composeWork } from "./core/compose-work";
-import { CHANNEL_SECRETS, eventRepos, loadProfile, loadSecrets } from "./core/config";
-import { acquireLock, isRunning, releaseLock, runDaemon } from "./core/daemon";
+import { CHANNEL_SECRETS, eventRepos, loadProfile, loadSecrets, type Profile } from "./core/config";
+import { acquireLock, releaseLock, runDaemon, runningPid } from "./core/daemon";
 import { forgetUnwatched, runEventsTick } from "./core/events/tick";
 import { generateReport } from "./core/generate";
 import { Knowledge } from "./core/knowledge";
@@ -54,6 +54,9 @@ function officeInstall() {
   });
 }
 
+const missingSecrets = (p: Profile, secrets: Record<string, string>): string[] =>
+  p.notify.channels.flatMap((x) => CHANNEL_SECRETS[x]).filter((k) => !secrets[k]);
+
 const serviceOpts = (profile: string): ServiceOpts => ({
   profile,
   bunPath: process.execPath,
@@ -61,8 +64,14 @@ const serviceOpts = (profile: string): ServiceOpts => ({
   home: homedir(),
   logDir: join(profileDir(profile), "logs"),
   runner: bunRunner,
-  running: () => isRunning(profileDir(profile)),
+  running: () => runningPid(profileDir(profile)),
   which: (c) => Bun.which(c),
+  missing: () => {
+    const at = (f: string) => join(profileDir(profile), f);
+    const secrets = existsSync(at("secrets.env")) ? loadSecrets(at("secrets.env")) : {};
+    return missingSecrets(loadProfile(at("vicrew.config.json")), secrets);
+  },
+  ...(process.env.VICREW_HOME ? { vicrewHome: resolve(process.env.VICREW_HOME) } : {}),
 });
 
 /** Questions on the terminal. EOF on stdin (closed pipe, Ctrl-D) counts as an empty answer instead of hanging. */
@@ -126,6 +135,8 @@ export async function main(argv: string[]): Promise<number> {
     const i = rest.indexOf(`--${n}`);
     return i >= 0 ? rest[i + 1] : undefined;
   };
+  /** Whether an option that needs a value came without one. */
+  const bare = (n: string) => flag(n) && (opt(n) ?? "--").startsWith("--");
   const name = opt("profile") ?? process.env.VICREW_PROFILE ?? "default";
   if (!isValidProfileName(name)) {
     console.error(`vicrew: invalid profile name "${name}" (use letters, digits, - or _).`);
@@ -237,7 +248,12 @@ export async function main(argv: string[]): Promise<number> {
       console.error(`No profile at ${configPath}. Run \`vicrew setup\` first.`);
       return 1;
     }
-    const r = await (sub === "install" ? installService : removeService)(serviceOpts(name));
+    let r: Awaited<ReturnType<typeof installService>>;
+    try {
+      r = await (sub === "install" ? installService : removeService)(serviceOpts(name));
+    } catch (e) {
+      r = { ok: false, error: e instanceof Error ? e.message : String(e) }; // such as an invalid config
+    }
     if (!r.ok) console.error(`vicrew: ${r.error}`);
     else
       console.log(sub === "install" ? `Running in the background. Logs: ${join(dir, "logs")}` : "Stopped.");
@@ -246,6 +262,10 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   if (cmd === "export") {
+    if (bare("out") || bare("profile")) {
+      console.error("usage: vicrew export [--out <file>] [--with-secrets] [--profile <name>]");
+      return 1;
+    }
     const day = new Date().toISOString().slice(0, 10);
     return runExport({
       dir,
@@ -259,8 +279,8 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   if (cmd === "import") {
-    const [file] = rest;
-    if (!file || file.startsWith("--")) {
+    const file = rest.find((a, i) => !a.startsWith("--") && rest[i - 1] !== "--profile");
+    if (!file || bare("profile")) {
       console.error("usage: vicrew import <file> [--profile <name>]");
       return 1;
     }
@@ -302,7 +322,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     const secrets = existsSync(secretsPath) ? loadSecrets(secretsPath) : {};
     if (cmd === "run") {
-      const missing = profile.notify.channels.flatMap((x) => CHANNEL_SECRETS[x]).filter((k) => !secrets[k]);
+      const missing = missingSecrets(profile, secrets);
       if (missing.length) {
         console.error(
           `vicrew: missing secrets in ${secretsPath}: ${missing.join(", ")}\nRun \`vicrew setup --profile ${name}\` or \`vicrew doctor --profile ${name}\`.`,

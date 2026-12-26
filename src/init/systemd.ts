@@ -11,6 +11,7 @@ export type UnitOpts = {
   logDir: string;
   /** Where the service finds gh, git and claude. */
   path: string[];
+  vicrewHome?: string;
 };
 
 export const unitName = (profile: string) => `vicrew-${profile}.service`;
@@ -31,7 +32,7 @@ StartLimitIntervalSec=0
 
 [Service]
 ExecStart=${command}
-Environment=${quoted(`PATH=${[...new Set(o.path)].join(":")}`)}
+Environment=${quoted(`PATH=${[...new Set(o.path)].join(":")}`)}${o.vicrewHome ? `\nEnvironment=${quoted(`VICREW_HOME=${o.vicrewHome}`)}` : ""}
 UMask=0077
 Restart=on-failure
 RestartSec=300
@@ -71,9 +72,12 @@ export async function removeSystemd(o: {
   home: string;
   profile: string;
   runner: Runner;
+  running: () => number | undefined;
 }): Promise<{ ok: boolean; error?: string }> {
   const r = await o.runner(["systemctl", "--user", "disable", "--now", unitName(o.profile)]);
-  if (r.code !== 0) return { ok: false, error: r.stderr.trim() || `systemctl exit ${r.code}` };
+  // a unit that never got loaded cannot be disabled, but its file can go
+  if (r.code !== 0 && o.running() !== undefined)
+    return { ok: false, error: r.stderr.trim() || `systemctl exit ${r.code}` };
   rmSync(unitFile(o.home, o.profile), { force: true });
   await o.runner(["systemctl", "--user", "daemon-reload"]);
   return { ok: true };
